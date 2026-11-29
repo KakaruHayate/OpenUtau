@@ -335,43 +335,46 @@ params:
         }
 
         [Theory]
-        [InlineData(-1, -20f)]
-        [InlineData(0, -96f)]
-        [InlineData(50, -26.0206f)]
-        [InlineData(100, -20f)]
-        public void ReboundBreathinessGainDistinguishesUndrawnFromDrawnZero(int curve, float expected) {
-            string dir = CreateVoicebank(@"
+        [InlineData("voicing", -1, -20f)]
+        [InlineData("breathiness", -1, -20f)]
+        [InlineData("voicing", 0, -96f)]
+        [InlineData("breathiness", 0, -96f)]
+        [InlineData("voicing", 50, -26.0206f)]
+        [InlineData("voicing", 100, -20f)]
+        public void BreathinessGainDistinguishesUndrawnFromDrawnZero(string name, int curve, float expected) {
+            string dir = CreateVoicebank($@"
 acoustic: acoustic.onnx
 vocoder: nsf_hifigan
-use_voicing_embed: true
-", @"
+use_{name}_embed: true
+", $@"
 variance: variance.onnx
 linguistic: linguistic.onnx
-predict_voicing: true
-", @"
+predict_{name}: true
+", $@"
 params:
-  - name: voicing
+  - name: {name}
     abbr: brec
     mode: gain
+    min: 0
     default: 100
     scale: 0.01
 ");
             try {
                 var registry = DsParamRegistry.From(DsConfig.Load(dir));
-                var voicing = registry.ByName("voicing")!;
+                var param = registry.ByName(name)!;
                 var curves = new Dictionary<string, int>();
                 if (curve >= 0) {
                     curves[Format.Ustx.BREC] = curve;
                 }
                 var (phrase, frameMs, headFrames, tailFrames, totalFrames) = BuildPhrase(registry, curves);
-                Assert.Equal(curve < 0, voicing.CurveOf(phrase) == null);
                 var result = Result(registry.Variance,
-                    new Dictionary<string, float> { ["voicing"] = -20f },
+                    new Dictionary<string, float> { [name] = -20f },
                     frameMs, headFrames, tailFrames, totalFrames);
                 var values = DiffSingerParamInputs.Variance(
-                    phrase, voicing, result.Channel("voicing")!, result,
+                    phrase, param, result.Channel(name)!, result,
                     frameMs, totalFrames, headFrames, tailFrames);
                 Assert.All(values, value => Assert.Equal(expected, value, 4));
+                Assert.Equal(curve < 0, param.CurveOf(phrase) == null);
             } finally {
                 Directory.Delete(dir, true);
             }

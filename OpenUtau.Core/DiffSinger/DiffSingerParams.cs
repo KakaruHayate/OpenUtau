@@ -291,7 +291,7 @@ namespace OpenUtau.Core.DiffSinger {
             if (prediction ? config.Predicts("breathiness") : config.UsesEmbed("breathiness")) {
                 all.Add(MakeVariance("breathiness", Format.Ustx.BREC, "breathiness (curve)", -100, 100, 0,
                     0.12f, -96, 0,
-                    phrase => phrase.breathiness,
+                    CurveAccessor(Format.Ustx.BREC),
                     isBuiltIn: true));
             }
             if (prediction ? config.Predicts("voicing") : config.UsesEmbed("voicing")) {
