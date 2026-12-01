@@ -115,25 +115,30 @@ namespace OpenUtau.UiTest {
                     Assert.Equal((int)DiffSingerLocalRetake.VarianceAndAcoustic, notesVm.LocalRetakeLevel);
                     Assert.True(notesVm.LocalRetakeAcoustic);
                     SaveScreenshot(window, "acoustic");
+                    Assert.Equal(window.FindResource("pianoroll.toggle.localretake.acoustic") as string,
+                        notesVm.LocalRetakeToolTip);
                     Click(window, button);
                     Assert.Equal((int)DiffSingerLocalRetake.Off, notesVm.LocalRetakeLevel);
 
-                    // A voicebank without inpainting: the acoustic level shows as variance and
-                    // the cycle skips it.
+                    // A voicebank without inpainting: acoustic is still a distinct stop,
+                    // it just behaves like variance only, which the tooltip explains.
                     notesVm.SetLocalRetakeLevel((int)DiffSingerLocalRetake.VarianceAndAcoustic);
                     project.tracks[0].Singer = new DsSinger(false);
                     document.ExecuteCmd(new LoadPartNotification(part, project, 0));
                     HeadlessUi.Flush();
                     Assert.True(notesVm.IsDiffSinger);
                     Assert.False(notesVm.InpaintSupported);
-                    Assert.True(notesVm.LocalRetakeVariance);
-                    Assert.False(notesVm.LocalRetakeAcoustic);
+                    Assert.True(notesVm.LocalRetakeAcoustic);
+                    Assert.False(notesVm.LocalRetakeVariance);
                     Assert.Equal(window.FindResource("pianoroll.toggle.localretake.unsupported") as string,
                         notesVm.LocalRetakeToolTip);
                     Click(window, button);
                     Assert.Equal((int)DiffSingerLocalRetake.Off, notesVm.LocalRetakeLevel);
                     Click(window, button);
                     Assert.Equal((int)DiffSingerLocalRetake.Variance, notesVm.LocalRetakeLevel);
+                    Click(window, button);
+                    Assert.Equal((int)DiffSingerLocalRetake.VarianceAndAcoustic, notesVm.LocalRetakeLevel);
+                    Assert.True(notesVm.LocalRetakeAcoustic);
                     Click(window, button);
                     Assert.Equal((int)DiffSingerLocalRetake.Off, notesVm.LocalRetakeLevel);
 

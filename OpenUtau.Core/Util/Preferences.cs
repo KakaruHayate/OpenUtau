@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
@@ -25,26 +25,18 @@ namespace OpenUtau.Core.Util {
 
     /// <summary>
     /// The rules the piano roll toolbar button follows when it cycles the local retake
-    /// level. A voicebank without inpainting can only retake the variance locally, so for
-    /// it the variance and acoustic levels are equivalent.
+    /// level. The button always offers all three levels: a voicebank without inpainting
+    /// cannot retake the acoustic model, but selecting the acoustic level for it still
+    /// means variance only, exactly like the preference always did.
     /// </summary>
     public static class DiffSingerLocalRetakeRules {
-        /// <summary>The level the button cycles to, skipping acoustic without inpainting.</summary>
-        public static DiffSingerLocalRetake Next(DiffSingerLocalRetake level, bool supportsInpaint) {
-            if (level <= DiffSingerLocalRetake.Off) {
-                return DiffSingerLocalRetake.Variance;
-            }
-            if (level == DiffSingerLocalRetake.Variance && supportsInpaint) {
-                return DiffSingerLocalRetake.VarianceAndAcoustic;
-            }
-            return DiffSingerLocalRetake.Off;
-        }
-
-        /// <summary>The level actually in effect: acoustic collapses to variance without inpainting.</summary>
-        public static DiffSingerLocalRetake Effective(DiffSingerLocalRetake level, bool supportsInpaint) {
-            return level == DiffSingerLocalRetake.VarianceAndAcoustic && !supportsInpaint
-                ? DiffSingerLocalRetake.Variance
-                : level;
+        /// <summary>The next level in the off -> variance -> acoustic -> off cycle.</summary>
+        public static DiffSingerLocalRetake Next(DiffSingerLocalRetake level) {
+            return level switch {
+                DiffSingerLocalRetake.Off => DiffSingerLocalRetake.Variance,
+                DiffSingerLocalRetake.Variance => DiffSingerLocalRetake.VarianceAndAcoustic,
+                _ => DiffSingerLocalRetake.Off,
+            };
         }
     }
 

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -697,16 +697,15 @@ namespace OpenUtau.App.ViewModels {
         }
 
         /// <summary>
-        /// Cycles the local retake level: off -> variance -> acoustic -> off.
-        /// A voicebank without inpainting can only re-render the variance locally, so
-        /// its variance and acoustic levels are equivalent and the cycle skips acoustic.
+        /// Cycles the local retake level: off -> variance -> acoustic -> off. The acoustic
+        /// level stays selectable for a voicebank without inpainting; it behaves like
+        /// variance only, which the tooltip explains.
         /// </summary>
         public void CycleLocalRetake() {
             if (!IsDiffSinger) {
                 return;
             }
-            var next = DiffSingerLocalRetakeRules.Next(
-                (DiffSingerLocalRetake)LocalRetakeLevel, InpaintSupported);
+            var next = DiffSingerLocalRetakeRules.Next((DiffSingerLocalRetake)LocalRetakeLevel);
             SetLocalRetakeLevel((int)next);
         }
 
@@ -724,12 +723,11 @@ namespace OpenUtau.App.ViewModels {
         }
 
         void UpdateLocalRetakeState() {
-            var stored = (DiffSingerLocalRetake)LocalRetakeLevel;
-            var effective = DiffSingerLocalRetakeRules.Effective(stored, InpaintSupported);
-            LocalRetakeOff = effective == DiffSingerLocalRetake.Off;
-            LocalRetakeVariance = effective == DiffSingerLocalRetake.Variance;
-            LocalRetakeAcoustic = effective == DiffSingerLocalRetake.VarianceAndAcoustic;
-            string tooltipKey = stored switch {
+            var level = (DiffSingerLocalRetake)LocalRetakeLevel;
+            LocalRetakeOff = level == DiffSingerLocalRetake.Off;
+            LocalRetakeVariance = level == DiffSingerLocalRetake.Variance;
+            LocalRetakeAcoustic = level == DiffSingerLocalRetake.VarianceAndAcoustic;
+            string tooltipKey = level switch {
                 DiffSingerLocalRetake.Off => "pianoroll.toggle.localretake.off",
                 DiffSingerLocalRetake.Variance => "pianoroll.toggle.localretake.variance",
                 _ => InpaintSupported

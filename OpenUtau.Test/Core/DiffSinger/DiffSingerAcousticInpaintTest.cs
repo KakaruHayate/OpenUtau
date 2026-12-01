@@ -267,26 +267,16 @@ namespace OpenUtau.Core {
         }
 
         [Fact]
-        public void LocalRetake_CycleVisitsAllThreeLevelsWithInpainting() {
+        public void LocalRetake_CycleAlwaysVisitsAllThreeLevels() {
+            // The acoustic level is offered even for a voicebank without inpainting:
+            // selecting it then behaves like variance only, which the toolbar tooltip
+            // explains. The cycle must not skip it.
             Assert.Equal(DiffSingerLocalRetake.Variance,
-                DiffSingerLocalRetakeRules.Next(DiffSingerLocalRetake.Off, true));
+                DiffSingerLocalRetakeRules.Next(DiffSingerLocalRetake.Off));
             Assert.Equal(DiffSingerLocalRetake.VarianceAndAcoustic,
-                DiffSingerLocalRetakeRules.Next(DiffSingerLocalRetake.Variance, true));
+                DiffSingerLocalRetakeRules.Next(DiffSingerLocalRetake.Variance));
             Assert.Equal(DiffSingerLocalRetake.Off,
-                DiffSingerLocalRetakeRules.Next(DiffSingerLocalRetake.VarianceAndAcoustic, true));
-        }
-
-        [Fact]
-        public void LocalRetake_VarianceAndAcousticAreEquivalentWithoutInpainting() {
-            Assert.Equal(DiffSingerLocalRetake.Variance,
-                DiffSingerLocalRetakeRules.Effective(DiffSingerLocalRetake.VarianceAndAcoustic, false));
-            // The cycle never stops on the acoustic level such a voicebank cannot use.
-            Assert.Equal(DiffSingerLocalRetake.Variance,
-                DiffSingerLocalRetakeRules.Next(DiffSingerLocalRetake.Off, false));
-            Assert.Equal(DiffSingerLocalRetake.Off,
-                DiffSingerLocalRetakeRules.Next(DiffSingerLocalRetake.Variance, false));
-            Assert.Equal(DiffSingerLocalRetake.Off,
-                DiffSingerLocalRetakeRules.Next(DiffSingerLocalRetake.VarianceAndAcoustic, false));
+                DiffSingerLocalRetakeRules.Next(DiffSingerLocalRetake.VarianceAndAcoustic));
         }
 
         [Fact]
