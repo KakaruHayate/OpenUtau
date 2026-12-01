@@ -26,6 +26,47 @@ namespace OpenUtau.Core.Render {
     }
 
     public static class RealCurveUpdater {
+        // Real curves of a phrase normally refresh as a whole phrase. A pitch retake
+        // only changed some notes, so its refresh must keep the points outside the
+        // retaken ranges: otherwise a one-note edit rewrites the whole segment's
+        // real tension/energy curves even though the model reused those frames.
+        static readonly object scopesLock = new object();
+        static readonly Dictionary<UVoicePart, (List<(int start, int end)> ranges, DateTime expires)> refreshScopes = new();
+
+        /// <summary>
+        /// Limits the real-curve refreshes of <paramref name="part"/>, until its next
+        /// rendered part notification, to the tick ranges a pitch retake changed.
+        /// </summary>
+        public static void RestrictRefreshTo(UVoicePart part, IEnumerable<(int start, int end)> ranges) {
+            var list = ranges.Where(range => range.end > range.start).ToList();
+            if (list.Count == 0) {
+                return;
+            }
+            var merged = MergeRanges(list);
+            lock (scopesLock) {
+                refreshScopes[part] = (merged, DateTime.UtcNow.AddSeconds(30));
+            }
+        }
+
+        public static void ClearRefreshScope(UVoicePart part) {
+            lock (scopesLock) {
+                refreshScopes.Remove(part);
+            }
+        }
+
+        static List<(int start, int end)>? RefreshScope(UVoicePart part) {
+            lock (scopesLock) {
+                if (!refreshScopes.TryGetValue(part, out var scope)) {
+                    return null;
+                }
+                if (DateTime.UtcNow <= scope.expires) {
+                    return scope.ranges;
+                }
+                refreshScopes.Remove(part);
+                return null;
+            }
+        }
+
         public static RealCurveUpdate[] LoadPhraseUpdates(UVoicePart part, RenderPhrase phrase) {
             if (!phrase.renderer.SupportsRealCurve) {
                 return Array.Empty<RealCurveUpdate>();
@@ -180,6 +221,26 @@ namespace OpenUtau.Core.Render {
                 }
                 curve = new UCurve(descriptor);
                 part.curves.Add(curve);
+            }
+            var scope = RefreshScope(part);
+            if (scope != null) {
+                var xs = new List<int>();
+                var ys = new List<int>();
+                for (int i = 0; i < update.xs.Length; ++i) {
+                    int x = update.xs[i];
+                    if (scope.Any(range => x >= range.start && x <= range.end)) {
+                        xs.Add(x);
+                        ys.Add(update.ys[i]);
+                    }
+                }
+                if (xs.Count == 0) {
+                    return false;
+                }
+                foreach (var (start, end) in scope) {
+                    RemoveRange(curve.realXs, curve.realYs, start, end);
+                }
+                InsertRange(curve.realXs, curve.realYs, xs.ToArray(), ys.ToArray());
+                return true;
             }
             RemoveRange(curve.realXs, curve.realYs, update.startTick, update.endTick);
             InsertRange(curve.realXs, curve.realYs, update.xs, update.ys);
