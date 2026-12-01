@@ -711,6 +711,10 @@ Warning: this option removes custom presets.</system:String>
   <system:String x:Key="pianoroll.toggle.livepitch.fast">Live Pitch (Fast): auto-regenerate DiffSinger pitch after edits (fastest)</system:String>
   <system:String x:Key="pianoroll.toggle.livepitch.normal">Live Pitch (Normal): auto-regenerate DiffSinger pitch after edits</system:String>
   <system:String x:Key="pianoroll.toggle.mergephrases">Auto-merge nearby phrases (DiffSinger)</system:String>
+  <system:String x:Key="pianoroll.toggle.localretake.off">DiffSinger local retake: off (full re-render). Click or press Ctrl+Shift+L to cycle</system:String>
+  <system:String x:Key="pianoroll.toggle.localretake.variance">DiffSinger local retake: variance only. Click or press Ctrl+Shift+L to cycle</system:String>
+  <system:String x:Key="pianoroll.toggle.localretake.acoustic">DiffSinger local retake: variance + acoustic. Click or press Ctrl+Shift+L to cycle</system:String>
+  <system:String x:Key="pianoroll.toggle.localretake.unsupported">DiffSinger local retake: variance only. This voicebank does not support inpainting, so the variance and acoustic levels are equivalent. Click or press Ctrl+Shift+L to cycle</system:String>
   <system:String x:Key="pianoroll.toggle.noteparams">View Note Parameters (\)</system:String>
   <system:String x:Key="pianoroll.toggle.overwritepitch">Toggle Overwrite Pitch Mode</system:String>
   <system:String x:Key="pianoroll.toggle.phoneme">View Phonemes (O)</system:String>
@@ -884,10 +888,6 @@ Warning: this option removes custom presets.</system:String>
   <system:String x:Key="prefs.rendering.diffsingersteps">DiffSinger Render Steps for Acoustic</system:String>
   <system:String x:Key="prefs.rendering.diffsingerstepspitch">DiffSinger Render Steps for Pitch</system:String>
   <system:String x:Key="prefs.rendering.diffsingerstepsvariance">DiffSinger Render Steps for Variance</system:String>
-  <system:String x:Key="prefs.rendering.diffsingerlocalretake">DiffSinger Local Retake</system:String>
-  <system:String x:Key="prefs.rendering.diffsingerlocalretake.off">Full re-render: every edit re-samples the whole phrase</system:String>
-  <system:String x:Key="prefs.rendering.diffsingerlocalretake.variance">Variance only: pitch edits retake just the changed frames</system:String>
-  <system:String x:Key="prefs.rendering.diffsingerlocalretake.acoustic">Variance + acoustic: re-render only the frames whose conditions changed (voicebank must support inpainting)</system:String>
   <system:String x:Key="prefs.rendering.gamebackend">GAME Inference Backend</system:String>
   <system:String x:Key="prefs.rendering.mergephrases">Phrase merge time (seconds)</system:String>
   <system:String x:Key="prefs.rendering.onnxgpu">GPU</system:String>

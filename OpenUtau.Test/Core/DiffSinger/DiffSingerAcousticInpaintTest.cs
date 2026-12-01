@@ -267,6 +267,29 @@ namespace OpenUtau.Core {
         }
 
         [Fact]
+        public void LocalRetake_CycleVisitsAllThreeLevelsWithInpainting() {
+            Assert.Equal(DiffSingerLocalRetake.Variance,
+                DiffSingerLocalRetakeRules.Next(DiffSingerLocalRetake.Off, true));
+            Assert.Equal(DiffSingerLocalRetake.VarianceAndAcoustic,
+                DiffSingerLocalRetakeRules.Next(DiffSingerLocalRetake.Variance, true));
+            Assert.Equal(DiffSingerLocalRetake.Off,
+                DiffSingerLocalRetakeRules.Next(DiffSingerLocalRetake.VarianceAndAcoustic, true));
+        }
+
+        [Fact]
+        public void LocalRetake_VarianceAndAcousticAreEquivalentWithoutInpainting() {
+            Assert.Equal(DiffSingerLocalRetake.Variance,
+                DiffSingerLocalRetakeRules.Effective(DiffSingerLocalRetake.VarianceAndAcoustic, false));
+            // The cycle never stops on the acoustic level such a voicebank cannot use.
+            Assert.Equal(DiffSingerLocalRetake.Variance,
+                DiffSingerLocalRetakeRules.Next(DiffSingerLocalRetake.Off, false));
+            Assert.Equal(DiffSingerLocalRetake.Off,
+                DiffSingerLocalRetakeRules.Next(DiffSingerLocalRetake.Variance, false));
+            Assert.Equal(DiffSingerLocalRetake.Off,
+                DiffSingerLocalRetakeRules.Next(DiffSingerLocalRetake.VarianceAndAcoustic, false));
+        }
+
+        [Fact]
         public void VoiceColorCurveEditsDoNotRunThePhonemizer() {
             // Curve commands must not invalidate phonemes: that is what keeps the frame
             // grid stable, and what makes a voice-color curve edit local for inpainting.

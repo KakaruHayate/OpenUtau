@@ -73,6 +73,18 @@ namespace OpenUtau.App.ViewModels {
         [Reactive] public partial bool LivePitchFast { get; set; }
         [Reactive] public partial bool MergeNearbyPhrases { get; set; }
         [Reactive] public partial bool IsDiffSinger { get; set; }
+        /// <summary>
+        /// How much of a DiffSinger phrase a curve edit re-renders, persisted as
+        /// Preferences.Default.DiffSingerLocalRetakeLevel. The toolbar button cycles
+        /// it; the three icon states below are what that button shows.
+        /// </summary>
+        public int LocalRetakeLevel { get; private set; }
+        [Reactive] public partial bool LocalRetakeOff { get; set; }
+        [Reactive] public partial bool LocalRetakeVariance { get; set; }
+        [Reactive] public partial bool LocalRetakeAcoustic { get; set; }
+        /// <summary>Whether the open part's DiffSinger voicebank declares inpainting support.</summary>
+        [Reactive] public partial bool InpaintSupported { get; set; }
+        [Reactive] public partial string LocalRetakeToolTip { get; set; } = string.Empty;
         bool livePitchSyncing;
         [Reactive] public partial bool ShowWaveform { get; set; }
         [Reactive] public partial bool ShowPhoneme { get; set; }
@@ -284,6 +296,9 @@ namespace OpenUtau.App.ViewModels {
                     DocManager.Inst.ExecuteCmd(new ValidateProjectNotification());
                     DocManager.Inst.ExecuteCmd(new PreRenderNotification());
                 });
+            LocalRetakeLevel = Preferences.Default.DiffSingerLocalRetakeLevel
+                ?? (int)DiffSingerLocalRetake.Off;
+            UpdateLocalRetakeState();
             ShowVibrato = Preferences.Default.ShowVibrato;
             this.WhenAnyValue(x => x.ShowVibrato)
             .Subscribe(showVibrato => {
@@ -670,10 +685,58 @@ namespace OpenUtau.App.ViewModels {
         void UpdateIsDiffSinger() {
             if (Project == null || Part == null || Part.trackNo < 0 || Part.trackNo >= Project.tracks.Count) {
                 IsDiffSinger = false;
+                InpaintSupported = false;
+                UpdateLocalRetakeState();
                 return;
             }
-            var renderer = Project.tracks[Part.trackNo].RendererSettings.Renderer;
+            var track = Project.tracks[Part.trackNo];
+            var renderer = track.RendererSettings.Renderer;
             IsDiffSinger = renderer != null && renderer.SingerType == USingerType.DiffSinger;
+            InpaintSupported = IsDiffSinger && track.Singer?.SupportsAcousticInpaint == true;
+            UpdateLocalRetakeState();
+        }
+
+        /// <summary>
+        /// Cycles the local retake level: off -> variance -> acoustic -> off.
+        /// A voicebank without inpainting can only re-render the variance locally, so
+        /// its variance and acoustic levels are equivalent and the cycle skips acoustic.
+        /// </summary>
+        public void CycleLocalRetake() {
+            if (!IsDiffSinger) {
+                return;
+            }
+            var next = DiffSingerLocalRetakeRules.Next(
+                (DiffSingerLocalRetake)LocalRetakeLevel, InpaintSupported);
+            SetLocalRetakeLevel((int)next);
+        }
+
+        public void SetLocalRetakeLevel(int level) {
+            level = Math.Clamp(level,
+                (int)DiffSingerLocalRetake.Off,
+                (int)DiffSingerLocalRetake.VarianceAndAcoustic);
+            if (level == LocalRetakeLevel) {
+                return;
+            }
+            LocalRetakeLevel = level;
+            Preferences.Default.DiffSingerLocalRetakeLevel = level;
+            Preferences.Save();
+            UpdateLocalRetakeState();
+        }
+
+        void UpdateLocalRetakeState() {
+            var stored = (DiffSingerLocalRetake)LocalRetakeLevel;
+            var effective = DiffSingerLocalRetakeRules.Effective(stored, InpaintSupported);
+            LocalRetakeOff = effective == DiffSingerLocalRetake.Off;
+            LocalRetakeVariance = effective == DiffSingerLocalRetake.Variance;
+            LocalRetakeAcoustic = effective == DiffSingerLocalRetake.VarianceAndAcoustic;
+            string tooltipKey = stored switch {
+                DiffSingerLocalRetake.Off => "pianoroll.toggle.localretake.off",
+                DiffSingerLocalRetake.Variance => "pianoroll.toggle.localretake.variance",
+                _ => InpaintSupported
+                    ? "pianoroll.toggle.localretake.acoustic"
+                    : "pianoroll.toggle.localretake.unsupported",
+            };
+            LocalRetakeToolTip = ThemeManager.GetString(tooltipKey);
         }
 
         private void DeselectNote(UNote note) {

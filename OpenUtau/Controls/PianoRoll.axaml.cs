@@ -1526,6 +1526,10 @@ namespace OpenUtau.App.Controls {
             args.Handled = true;
         }
 
+        public void OnLocalRetakeClick(object sender, RoutedEventArgs args) {
+            ViewModel?.NotesViewModel?.CycleLocalRetake();
+        }
+
         public void OnSnapDivMenuButton(object sender, RoutedEventArgs args) {
             SnapDivMenu.PlacementTarget = sender as Button;
             SnapDivMenu.Open();
@@ -1812,6 +1816,10 @@ namespace OpenUtau.App.Controls {
                 case Key.L:
                     if (isNone) {
                         notesVm.ShowExpressions = !notesVm.ShowExpressions;
+                        return true;
+                    }
+                    if (isBoth) {
+                        notesVm.CycleLocalRetake();
                         return true;
                     }
                     break;

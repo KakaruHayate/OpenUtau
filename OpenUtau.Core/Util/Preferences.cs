@@ -23,6 +23,31 @@ namespace OpenUtau.Core.Util {
         VarianceAndAcoustic = 2,
     }
 
+    /// <summary>
+    /// The rules the piano roll toolbar button follows when it cycles the local retake
+    /// level. A voicebank without inpainting can only retake the variance locally, so for
+    /// it the variance and acoustic levels are equivalent.
+    /// </summary>
+    public static class DiffSingerLocalRetakeRules {
+        /// <summary>The level the button cycles to, skipping acoustic without inpainting.</summary>
+        public static DiffSingerLocalRetake Next(DiffSingerLocalRetake level, bool supportsInpaint) {
+            if (level <= DiffSingerLocalRetake.Off) {
+                return DiffSingerLocalRetake.Variance;
+            }
+            if (level == DiffSingerLocalRetake.Variance && supportsInpaint) {
+                return DiffSingerLocalRetake.VarianceAndAcoustic;
+            }
+            return DiffSingerLocalRetake.Off;
+        }
+
+        /// <summary>The level actually in effect: acoustic collapses to variance without inpainting.</summary>
+        public static DiffSingerLocalRetake Effective(DiffSingerLocalRetake level, bool supportsInpaint) {
+            return level == DiffSingerLocalRetake.VarianceAndAcoustic && !supportsInpaint
+                ? DiffSingerLocalRetake.Variance
+                : level;
+        }
+    }
+
     public static class Preferences {
         public static SerializablePreferences Default { get; private set; }
 
