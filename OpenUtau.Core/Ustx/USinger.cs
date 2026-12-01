@@ -232,6 +232,11 @@ namespace OpenUtau.Core.Ustx {
         /// acoustic local retake are the same level for a voicebank without inpainting.
         /// </summary>
         public virtual bool SupportsAcousticInpaint => false;
+        /// <summary>
+        /// Drops any cached render reference for a phrase occurrence whose cached audio
+        /// was deleted, so the next render starts from a new take.
+        /// </summary>
+        public virtual void ForgetCachedReference(int phrasePosition, ulong preEffectHash) { }
         public virtual IList<USubbank> Subbanks { get; }
         public virtual IList<UOto> Otos => emptyOtos;
 

@@ -144,9 +144,12 @@ namespace OpenUtau.Core.DiffSinger {
                             phrase.position, phrase.preEffectHash, phrase.hash);
                     }
                     if (result.samples == null) {
-                        result.samples = InvokeDiffsinger(phrase, depth, steps, cancellation, renderEvents);
+                        result.samples = InvokeDiffsinger(phrase, depth, steps, cancellation, renderEvents, out var publishInpaintState);
                         if (result.samples != null) {
                             Wave.WriteMono16Wav(wavPath, result.samples);
+                            // The wav is the take the next render will compare edits
+                            // against; a failed write must leave the previous reference.
+                            publishInpaintState?.Invoke();
                         }
                     }
                     if (result.samples != null) {
@@ -163,7 +166,8 @@ namespace OpenUtau.Core.DiffSinger {
         leadingMs、positionMs、estimatedLengthMs: timeaxis layout in Ms, double
          */
 
-        float[] InvokeDiffsinger(RenderPhrase phrase, double depth, int steps, CancellationTokenSource cancellation, RenderPhraseEvents? renderEvents) {
+        float[] InvokeDiffsinger(RenderPhrase phrase, double depth, int steps, CancellationTokenSource cancellation, RenderPhraseEvents? renderEvents, out Action? publishInpaintState) {
+            publishInpaintState = null;
             var singer = phrase.singer as DiffSingerSinger;
             //Check if dsconfig.yaml is correct
             if(String.IsNullOrEmpty(singer.dsConfig.vocoder) ||
@@ -647,19 +651,22 @@ namespace OpenUtau.Core.DiffSinger {
                 signal = NWaves.Operations.Operation.Resample(signal, 44100);
                 samples = signal.Samples;
             }
-            // Publish only now that the waveform exists: a cancellation or a failure in
-            // the vocoder must not leave a reference for a take the user never heard.
+            // Publish only now that the waveform exists, and let the caller commit the
+            // reference after the WAV write: a cancellation, a vocoder failure or a
+            // failed write must not leave a reference for a take that was never stored.
             if (inpaintKey.HasValue) {
                 if (inpaintUnchanged && previousState != null) {
-                    previousState.PhraseHash = phrase.hash;
+                    var unchanged = previousState;
+                    publishInpaintState = () => unchanged.PhraseHash = phrase.hash;
                 } else if (acousticInpaint || previousState != null) {
                     // Store the take this render produced. With local retaking off this
                     // only refreshes a reference that already exists, so enabling the
                     // feature later compares against the take the user heard.
-                    singer.AcousticInpaintStates.Set(new AcousticInpaintState(
+                    var state = new AcousticInpaintState(
                         inpaintKey.Value, singer.acousticHash, phrase.position,
                         totalFrames, bins, frameMs,
-                        rawMel, acousticConditions, phrase.preEffectHash, phrase.hash));
+                        rawMel, acousticConditions, phrase.preEffectHash, phrase.hash);
+                    publishInpaintState = () => singer.AcousticInpaintStates.Set(state);
                 }
             }
             return samples;

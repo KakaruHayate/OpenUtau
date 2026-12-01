@@ -1148,6 +1148,9 @@ namespace OpenUtau.App.ViewModels {
                 DocManager.Inst.ExecuteCmd(new WaveformReadyNotification());
                 Task.Run(() => {
                     foreach (var phrase in phrases) {
+                        // The wav cache is about to go: the mel kept behind it must go
+                        // too, or clearing the cache would keep the unedited frames.
+                        phrase.singer?.ForgetCachedReference(phrase.position, phrase.preEffectHash);
                         phrase.DeleteCacheFiles();
                         DocManager.Inst.ExecuteCmd(new PhraseRenderStateNotification(Part, phrase, false));
                     }

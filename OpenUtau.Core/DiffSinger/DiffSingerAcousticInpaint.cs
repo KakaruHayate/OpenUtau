@@ -177,6 +177,24 @@ namespace OpenUtau.Core.DiffSinger {
             }
         }
 
+        /// <summary>
+        /// Drops every state of one phrase occurrence. Called when the cached audio of
+        /// that occurrence is deleted: the mel behind that audio must go with it, or the
+        /// next render would keep frames of a take the user asked to recompute.
+        /// </summary>
+        public void RemoveOccurrence(int phrasePosition, ulong preEffectHash) {
+            lock (gate) {
+                var stale = entries.Values
+                    .Where(node => node.Value.state.PhrasePosition == phrasePosition
+                        && node.Value.state.PreEffectHash == preEffectHash)
+                    .Select(node => node.Value.key)
+                    .ToArray();
+                foreach (var key in stale) {
+                    RemoveLocked(key);
+                }
+            }
+        }
+
         public void Clear() {
             lock (gate) {
                 entries.Clear();

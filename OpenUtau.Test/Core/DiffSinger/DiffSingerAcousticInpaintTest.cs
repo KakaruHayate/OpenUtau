@@ -240,6 +240,25 @@ namespace OpenUtau.Core {
         }
 
         [Fact]
+        public void Cache_RemoveOccurrenceDropsEveryVersionOfThePhrase() {
+            var cache = new AcousticInpaintStateCache(8);
+            cache.Set(State(1, 10, 100, new float[] { 1, 1, 1, 1 }, Cond("energy", 0, 0)));
+            cache.Set(State(2, 10, 200, new float[] { 2, 2, 2, 2 }, Cond("energy", 0, 0)));
+            // Another pre-effect identity at the same position is another phrase.
+            cache.Set(State(3, 20, 300, new float[] { 3, 3, 3, 3 }, Cond("energy", 0, 0)));
+            // The same pre-effect hash at another position is another occurrence.
+            cache.Set(State(4, 10, 400, new float[] { 4, 4, 4, 4 }, 960, Cond("energy", 0, 0)));
+
+            // Clearing the wav cache of this occurrence discards every version of it.
+            cache.RemoveOccurrence(480, 10);
+
+            Assert.Null(cache.TryGet(1));
+            Assert.Null(cache.TryGet(2));
+            Assert.NotNull(cache.TryGet(3));
+            Assert.NotNull(cache.TryGet(4));
+        }
+
+        [Fact]
         public void LocalRetake_MigratesTheLegacyBooleanOnce() {
             var legacyOn = new Preferences.SerializablePreferences {
                 DiffSingerVarianceLocalPitchPatch = true,

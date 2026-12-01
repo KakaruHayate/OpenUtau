@@ -51,7 +51,7 @@ jobs:
         run: |
           revision=$(( ${{ inputs.revision_base }} + ${{ github.run_number }} ))
           version="${{ inputs.version_prefix }}.$revision"
-          sha=$(git rev-parse --short=8 HEAD)
+          sha=$(git rev-parse HEAD)
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           {
@@ -75,7 +75,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.ref || github.ref }}
+          # Build the exact commit resolve-version saw, not whatever the ref points
+          # to when this leg starts.
+          ref: ${{ needs.resolve-version.outputs.sha }}
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: |
@@ -135,8 +137,15 @@ jobs:
         if: ${{ matrix.arch.os == 'osx' }}
 
       - name: Write release channel info
-        run: "@{Channel='alpha'} | ConvertTo-Json > bin/${{ matrix.arch.name }}/prefs-default.json"
         shell: pwsh
+        run: |
+          $dir = "bin/${{ matrix.arch.name }}"
+          if ("${{ matrix.arch.os }}" -eq "osx") {
+            # Preferences.Reset reads prefs-default.json beside the executable, which
+            # is inside the .app; the DMG only carries the .app.
+            $dir = "$dir/publish/OpenUtau.app/Contents/MacOS"
+          }
+          @{Channel='alpha'} | ConvertTo-Json > "$dir/prefs-default.json"
 
       - name: DirectML
         shell: cmd
@@ -165,7 +174,7 @@ jobs:
 
       - name: Get VC Redist
         run: |
-          curl https://aka.ms/vs/17/release/vc_redist.${{ matrix.arch.arch }}.exe -o vc_redist.${{ matrix.arch.arch }}.exe
+          curl -fL https://aka.ms/vs/17/release/vc_redist.${{ matrix.arch.arch }}.exe -o vc_redist.${{ matrix.arch.arch }}.exe
         if: ${{ matrix.arch.os == 'win' }}
 
       - name: Create Installer
@@ -256,6 +265,9 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.resolve-version.outputs.version }}
+          # Tag the commit that was built, not the default branch tip the release
+          # action would fall back to.
+          target_commitish: ${{ needs.resolve-version.outputs.sha }}
           name: ${{ needs.resolve-version.outputs.version }} (marked build)
           prerelease: true
           files: dist/*

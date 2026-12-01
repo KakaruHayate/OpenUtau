@@ -260,6 +260,13 @@ namespace OpenUtau.Core {
             part.notes.Add(note1);
 
             string phonemeName = "zh/A";
+            if (singer is DiffSingerSinger ds && ds.phonemes.Count > 0) {
+                // The fixture must use a phoneme the voicebank can tokenize. Prefer the
+                // usual zh/A, but do not assume it: other banks may be installed.
+                phonemeName = ds.phonemes.Contains("zh/A")
+                    ? "zh/A"
+                    : ds.phonemes.FirstOrDefault(p => p.Contains('/')) ?? ds.phonemes[0];
+            }
             var phoneme0 = new UPhoneme { position = 0, phoneme = phonemeName, Parent = note0 };
             var phoneme1 = new UPhoneme { position = note1.position, phoneme = phonemeName, Parent = note1 };
             part.phonemes.AddRange(new[] { phoneme0, phoneme1 });
@@ -273,7 +280,10 @@ namespace OpenUtau.Core {
             return (project, track, part);
         }
 
-        /// <summary>Finds, loads and restores the inpainting voicebank from the environment.</summary>
+        /// <summary>
+        /// Finds, loads and restores an inpainting voicebank from the environment.
+        /// The fixture uses a phoneme from that voicebank's acoustic inventory.
+        /// </summary>
         sealed class Fixture : IDisposable {
             readonly string? previousSingerPath;
             readonly int? previousLevel;
@@ -316,17 +326,29 @@ namespace OpenUtau.Core {
 
                     SingerManager.Inst.SearchAllSingers();
                     searchRan = true;
-                    var singer = SingerManager.Inst.Singers.Values
-                        .FirstOrDefault(s => s.SingerType == USingerType.DiffSinger);
-                    if (singer == null) {
+                    var candidates = SingerManager.Inst.Singers.Values
+                        .Where(s => s.SingerType == USingerType.DiffSinger)
+                        .ToList();
+                    if (candidates.Count == 0) {
                         Assert.Fail($"No DiffSinger voicebank found under {root}.");
                         throw new InvalidOperationException();
                     }
-                    singer.EnsureLoaded();
-                    Assert.True(singer.Loaded, $"{singer.Id} failed to load: {string.Join("; ", singer.Errors)}");
-                    dsSinger = (DiffSingerSinger)singer;
-                    Assert.True(dsSinger.dsConfig.use_inpaint,
-                        $"{dsSinger.Name} is expected to declare use_inpaint: true.");
+                    // The folder may hold ordinary DiffSinger banks too; pick the first
+                    // one that declares the inpainting contract instead of the first one.
+                    DiffSingerSinger? selected = null;
+                    foreach (var candidate in candidates) {
+                        candidate.EnsureLoaded();
+                        if (candidate is DiffSingerSinger ds && ds.Loaded && ds.dsConfig.use_inpaint) {
+                            selected = ds;
+                            break;
+                        }
+                    }
+                    if (selected == null) {
+                        Assert.Fail(
+                            $"No DiffSinger voicebank under {root} declares use_inpaint: true.");
+                        throw new InvalidOperationException();
+                    }
+                    dsSinger = selected;
                     var vocoder = dsSinger.getVocoder();
                     SamplesPerFrame = vocoder.hop_size * 44100.0 / vocoder.sample_rate;
                 } catch {

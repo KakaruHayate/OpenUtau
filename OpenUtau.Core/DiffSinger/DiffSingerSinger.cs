@@ -37,6 +37,9 @@ namespace OpenUtau.Core.DiffSinger {
         public override IList<USubbank> Subbanks => subbanks;
         public override IList<UOto> Otos => otos;
         public override bool SupportsAcousticInpaint => dsConfig?.use_inpaint == true;
+        public override void ForgetCachedReference(int phrasePosition, ulong preEffectHash) {
+            AcousticInpaintStates.RemoveOccurrence(phrasePosition, preEffectHash);
+        }
 
         Voicebank voicebank;
         List<string> errors = new List<string>();
