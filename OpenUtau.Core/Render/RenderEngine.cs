@@ -371,9 +371,6 @@ namespace OpenUtau.Core.Render {
                 var renderEvents = phrase.renderer.SupportsRealCurve
                     ? new RenderPhraseEvents(realCurves => {
                         publishedUpdates = PublishRealCurveUpdates(request.part, phrase, realCurves);
-                        if (publishedUpdates != null) {
-                            RealCurveCoverageStore.Record(request.part, phrase, publishedUpdates);
-                        }
                     })
                     : null;
 
@@ -445,7 +442,6 @@ namespace OpenUtau.Core.Render {
                     } else {
                         publishedUpdates = PublishRealCurveUpdates(request.part, phrase);
                         if (publishedUpdates != null) {
-                            RealCurveCoverageStore.Record(request.part, phrase, publishedUpdates);
                             AccumulateCoverage(coverageRanges, request.part, publishedUpdates);
                         }
                     }
@@ -476,7 +472,8 @@ namespace OpenUtau.Core.Render {
             try {
                 var updates = RealCurveUpdater.LoadPhraseUpdates(part, phrase);
                 if (updates.Length > 0) {
-                    DocManager.Inst.ExecuteCmd(new RealCurvesUpdatedNotification(part, updates));
+                    DocManager.Inst.ExecuteCmd(new RealCurvesUpdatedNotification(
+                        part, updates, new[] { (phrase, updates) }));
                     return updates;
                 }
             } catch (Exception e) {
@@ -495,7 +492,8 @@ namespace OpenUtau.Core.Render {
             try {
                 var updates = RealCurveUpdater.BuildUpdates(part, phrase, realCurves);
                 if (updates.Length > 0) {
-                    DocManager.Inst.ExecuteCmd(new RealCurvesUpdatedNotification(part, updates));
+                    DocManager.Inst.ExecuteCmd(new RealCurvesUpdatedNotification(
+                        part, updates, new[] { (phrase, updates) }));
                     return updates;
                 }
             } catch (Exception e) {

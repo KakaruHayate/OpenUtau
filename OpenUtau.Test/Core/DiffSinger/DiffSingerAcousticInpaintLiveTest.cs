@@ -243,6 +243,9 @@ namespace OpenUtau.Core {
                 switch (command) {
                     case RealCurvesUpdatedNotification updated when updated.part is UVoicePart voicePart:
                         RealCurveUpdater.Apply(project, voicePart, updated.updates);
+                        // Mimic the UI-thread apply handler: only accepted takes get coverage.
+                        var currentHashes = voicePart.renderPhrases.Select(phrase => phrase.hash).ToHashSet();
+                        RealCurveCoverageStore.RecordApplied(voicePart, currentHashes, updated.publications);
                         break;
                     case RealCurveCoverageNotification coverage when coverage.part is UVoicePart coveragePart:
                         RealCurveUpdater.TrimToCoverage(project, coveragePart, coverage.ranges);

@@ -59,12 +59,9 @@ namespace OpenUtau.Core.DiffSinger {
                 var published = LoadPartUpdates(project, part, cancellation.Token);
                 var updates = published.SelectMany(entry => entry.updates).ToList();
                 if (updates.Count > 0 && !cancellation.IsCancellationRequested) {
-                    DocManager.Inst.ExecuteCmd(new RealCurvesUpdatedNotification(part, updates));
-                    // Record only once the batch was published: a cancelled or failed batch
-                    // leaves the coverage untouched so the next refresh does not skip it.
-                    foreach (var (phrase, phraseUpdates) in published) {
-                        RealCurveCoverageStore.Record(part, phrase, phraseUpdates);
-                    }
+                    // Coverage is recorded by the UI-thread apply handler, after it accepted
+                    // the batch; recording here could claim curves the apply step skipped.
+                    DocManager.Inst.ExecuteCmd(new RealCurvesUpdatedNotification(part, updates, published));
                 }
             } catch (OperationCanceledException) {
             } catch (Exception e) {

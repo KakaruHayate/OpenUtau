@@ -147,6 +147,26 @@ namespace OpenUtau.Core.Render {
         }
 
         /// <summary>
+        /// Records coverage for the publications whose take was still current when the
+        /// UI thread applied the batch. Recording at that point (instead of when the batch
+        /// was posted) means an apply step that skipped a phrase cannot leave coverage that
+        /// claims its curves are displayed.
+        /// </summary>
+        public static void RecordApplied(
+                UVoicePart part,
+                IReadOnlyCollection<ulong> currentTakeHashes,
+                IReadOnlyList<(RenderPhrase phrase, RealCurveUpdate[] updates)>? publications) {
+            if (publications == null) {
+                return;
+            }
+            foreach (var (phrase, updates) in publications) {
+                if (currentTakeHashes.Contains(phrase.hash)) {
+                    Record(part, phrase, updates);
+                }
+            }
+        }
+
+        /// <summary>
         /// Drops a part's coverage because its real curve points were trimmed: the points
         /// now on screen no longer cover whole occurrences, so every phrase must recompute
         /// on the next pass instead of assuming its range is still complete.

@@ -138,6 +138,26 @@ namespace OpenUtau.Core {
         }
 
         [Fact]
+        public void RecordAppliedKeepsOnlyTakesThatAreStillCurrent() {
+            var (project, track, part) = PhraseSourceHashTest.BuildFixture();
+            var phrases = RenderPhrase.FromPart(project, track, part);
+            var current = phrases[0];
+            var stale = phrases[1];
+
+            RealCurveCoverageStore.RecordApplied(
+                part,
+                new HashSet<ulong> { current.hash },
+                new[] {
+                    (current, new[] { Update("ene", current, 0, 20) }),
+                    (stale, new[] { Update("ene", stale, 0, 20) }),
+                });
+
+            Assert.True(RealCurveCoverageStore.TryGet(part, current, out _));
+            Assert.False(RealCurveCoverageStore.TryGet(part, stale, out _));
+            Assert.Equal(1, RealCurveCoverageStore.Count(part));
+        }
+
+        [Fact]
         public void RecordingANewTakeDropsTheSameSlotsOlderTake() {
             var (project, track, part) = PhraseSourceHashTest.BuildFixture();
             var before = RenderPhrase.FromPart(project, track, part)[0];

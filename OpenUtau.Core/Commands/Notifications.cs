@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using OpenUtau.Core.Render;
 using OpenUtau.Core.Ustx;
@@ -374,10 +374,19 @@ namespace OpenUtau.Core {
 
     public class RealCurvesUpdatedNotification : UNotification {
         public readonly IReadOnlyList<RealCurveUpdate> updates;
+        /// <summary>
+        /// The phrase each update batch was produced for. Coverage is recorded from here
+        /// only after the UI thread applied the batch, so a batch that the apply step skips
+        /// (its take changed meanwhile) cannot leave coverage claiming it is on screen.
+        /// </summary>
+        public readonly IReadOnlyList<(RenderPhrase phrase, RealCurveUpdate[] updates)>? publications;
         public override bool Silent => true;
-        public RealCurvesUpdatedNotification(UVoicePart part, IReadOnlyList<RealCurveUpdate> updates) {
+        public RealCurvesUpdatedNotification(
+                UVoicePart part, IReadOnlyList<RealCurveUpdate> updates,
+                IReadOnlyList<(RenderPhrase phrase, RealCurveUpdate[] updates)>? publications = null) {
             this.part = part;
             this.updates = updates;
+            this.publications = publications;
         }
         public override string ToString() => "Real curves updated.";
     }
