@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -354,6 +354,15 @@ namespace OpenUtau.Core {
                 } else if (cmd is RealCurvesUpdatedNotification realCurvesNotif) {
                     if (realCurvesNotif.part is UVoicePart voicePart) {
                         RealCurveUpdater.Apply(Project, voicePart, realCurvesNotif.updates);
+                        if (Project.parts.Contains(voicePart) && realCurvesNotif.publications != null) {
+                            // The apply step just filtered out takes that changed since the
+                            // batch was built; only the accepted ones may claim coverage.
+                            var currentHashes = voicePart.renderPhrases
+                                .Select(phrase => phrase.hash)
+                                .ToHashSet();
+                            RealCurveCoverageStore.RecordApplied(
+                                voicePart, currentHashes, realCurvesNotif.publications);
+                        }
                     }
                 } else if (cmd is RealCurveCoverageNotification coverageNotif) {
                     if (coverageNotif.part is UVoicePart coveragePart) {

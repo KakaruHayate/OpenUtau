@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
@@ -10,6 +10,35 @@ using OpenUtau.Core.Render;
 using Serilog;
 
 namespace OpenUtau.Core.Util {
+
+    /// <summary>
+    /// How much of a DiffSinger phrase a curve edit re-renders.
+    /// </summary>
+    public enum DiffSingerLocalRetake {
+        /// <summary>Every edit re-samples the whole phrase (the historical behaviour).</summary>
+        Off = 0,
+        /// <summary>Only the variance prediction is retaken locally; the acoustic model still re-renders the phrase.</summary>
+        Variance = 1,
+        /// <summary>Variance and acoustic re-render only the frames whose conditions changed, when the voicebank supports inpainting.</summary>
+        VarianceAndAcoustic = 2,
+    }
+
+    /// <summary>
+    /// The rules the piano roll toolbar button follows when it cycles the local retake
+    /// level. The button always offers all three levels: a voicebank without inpainting
+    /// cannot retake the acoustic model, but selecting the acoustic level for it still
+    /// means variance only, exactly like the preference always did.
+    /// </summary>
+    public static class DiffSingerLocalRetakeRules {
+        /// <summary>The next level in the off -> variance -> acoustic -> off cycle.</summary>
+        public static DiffSingerLocalRetake Next(DiffSingerLocalRetake level) {
+            return level switch {
+                DiffSingerLocalRetake.Off => DiffSingerLocalRetake.Variance,
+                DiffSingerLocalRetake.Variance => DiffSingerLocalRetake.VarianceAndAcoustic,
+                _ => DiffSingerLocalRetake.Off,
+            };
+        }
+    }
 
     public static class Preferences {
         public static SerializablePreferences Default { get; private set; }
@@ -139,6 +168,7 @@ namespace OpenUtau.Core.Util {
                         Default.UiScale = 1.0;
                     }
                     Default.MigrateRealTimePitchMode();
+                    Default.MigrateDiffSingerLocalRetake();
                     Default.RecentSingers = Default.RecentSingers?
                         .Where(s => !string.IsNullOrWhiteSpace(s))
                         .ToList()
@@ -200,7 +230,19 @@ namespace OpenUtau.Core.Util {
             public int DiffSingerStepsVariance = 20;
             public int DiffSingerStepsPitch = 10;
             public bool DiffSingerTensorCache = true;
+            /// <summary>
+            /// Persist and lazily refresh the retake render state (DiffSinger). Turning
+            /// this off restores the pre-refactor behaviour: real curves are recomputed
+            /// on every pass and the retake state only lives in the in-process caches.
+            /// </summary>
+            public bool DiffSingerRetakeStateCache = true;
+            /// <summary>Legacy; migrated to <see cref="DiffSingerLocalRetakeLevel"/> on load.</summary>
             public bool DiffSingerVarianceLocalPitchPatch = false;
+            /// <summary>
+            /// How much of a phrase a curve edit re-renders, see <see cref="DiffSingerLocalRetake"/>.
+            /// Null until migrated from the legacy boolean, so an explicit choice is never overwritten.
+            /// </summary>
+            public int? DiffSingerLocalRetakeLevel = null;
             public bool DiffSingerLangCodeHide = false;
             /// <summary>
             /// Auto-merge nearby DiffSinger phrases (piano roll toggle). Off by
@@ -342,6 +384,23 @@ namespace OpenUtau.Core.Util {
                 if (RealTimePitchMode < (int)LivePitchMode.Off
                     || RealTimePitchMode > (int)LivePitchMode.Fast) {
                     RealTimePitchMode = (int)LivePitchMode.Off;
+                }
+            }
+
+            /// <summary>
+            /// Carries the old on/off variance retake preference over to the three-level
+            /// setting. Only fills it in when this file predates the new key, so a later
+            /// explicit choice is never overwritten.
+            /// </summary>
+            public void MigrateDiffSingerLocalRetake() {
+                if (DiffSingerLocalRetakeLevel == null) {
+                    DiffSingerLocalRetakeLevel = DiffSingerVarianceLocalPitchPatch
+                        ? (int)DiffSingerLocalRetake.Variance
+                        : (int)DiffSingerLocalRetake.Off;
+                }
+                if (DiffSingerLocalRetakeLevel < (int)DiffSingerLocalRetake.Off
+                    || DiffSingerLocalRetakeLevel > (int)DiffSingerLocalRetake.VarianceAndAcoustic) {
+                    DiffSingerLocalRetakeLevel = (int)DiffSingerLocalRetake.Off;
                 }
             }
         }

@@ -56,9 +56,12 @@ namespace OpenUtau.Core.DiffSinger {
         static async Task RefreshAsync(UProject project, UVoicePart part, CancellationTokenSource cancellation) {
             try {
                 await Task.Delay(DebounceMs, cancellation.Token);
-                var updates = LoadPartUpdates(project, part, cancellation.Token);
+                var published = LoadPartUpdates(project, part, cancellation.Token);
+                var updates = published.SelectMany(entry => entry.updates).ToList();
                 if (updates.Count > 0 && !cancellation.IsCancellationRequested) {
-                    DocManager.Inst.ExecuteCmd(new RealCurvesUpdatedNotification(part, updates));
+                    // Coverage is recorded by the UI-thread apply handler, after it accepted
+                    // the batch; recording here could claim curves the apply step skipped.
+                    DocManager.Inst.ExecuteCmd(new RealCurvesUpdatedNotification(part, updates, published));
                 }
             } catch (OperationCanceledException) {
             } catch (Exception e) {
@@ -73,31 +76,43 @@ namespace OpenUtau.Core.DiffSinger {
             }
         }
 
-        static IReadOnlyList<RealCurveUpdate> LoadPartUpdates(
+        static IReadOnlyList<(RenderPhrase phrase, RealCurveUpdate[] updates)> LoadPartUpdates(
             UProject project,
             UVoicePart part,
             CancellationToken cancellationToken) {
+            // The edit queued a phrase rebuild; its hashes are what decide which phrases
+            // actually changed. Waiting here keeps the coverage check from matching the
+            // previous take of every phrase, which would skip the refresh entirely.
+            part.WaitPhraseSource(TimeSpan.FromSeconds(2));
             RenderPhrase[] phrases;
             lock (project) {
                 if (!project.parts.Contains(part) ||
                     part.trackNo < 0 ||
                     part.trackNo >= project.tracks.Count ||
                     project.tracks[part.trackNo].RendererSettings.Renderer is not DiffSingerRenderer) {
-                    return Array.Empty<RealCurveUpdate>();
+                    return Array.Empty<(RenderPhrase, RealCurveUpdate[])>();
                 }
                 phrases = part.renderPhrases.ToArray();
             }
             if (phrases.Length == 0) {
-                return Array.Empty<RealCurveUpdate>();
+                return Array.Empty<(RenderPhrase, RealCurveUpdate[])>();
             }
-            var updates = new List<RealCurveUpdate>();
+            var published = new List<(RenderPhrase phrase, RealCurveUpdate[] updates)>();
             foreach (var phrase in phrases) {
                 if (cancellationToken.IsCancellationRequested) {
-                    return Array.Empty<RealCurveUpdate>();
+                    return Array.Empty<(RenderPhrase, RealCurveUpdate[])>();
                 }
-                updates.AddRange(RealCurveUpdater.LoadPhraseUpdates(part, phrase));
+                // A phrase whose take did not change keeps the curves already on screen;
+                // only the phrases the edit actually touched need the variance model.
+                if (RealCurveCoverageStore.TryGet(part, phrase, out _)) {
+                    continue;
+                }
+                var phraseUpdates = RealCurveUpdater.LoadPhraseUpdates(part, phrase);
+                if (phraseUpdates.Length > 0) {
+                    published.Add((phrase, phraseUpdates));
+                }
             }
-            return updates;
+            return published;
         }
         public static void CancelAll() {
             lock (lockObj) {

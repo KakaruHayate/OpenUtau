@@ -207,6 +207,41 @@ namespace OpenUtau.Core {
             Assert.False(DiffSingerVariancePatch.IsMetadataCompatible(previous, changed));
         }
 
+        [Fact]
+        public void CacheDropsStatesOfAnotherTakeForTheSameOccurrence() {
+            var cache = new VariancePatchStateCache(8);
+            cache.Set(1, StateForTake(takeHash: 1, phrasePosition: 960));
+            cache.Set(2, StateForTake(takeHash: 2, phrasePosition: 960));
+
+            cache.RemoveForOccurrence(960, preEffectHash: 42, keepTakeHash: 1);
+
+            Assert.True(cache.TryGetValue(1, out var kept));
+            Assert.Equal(1UL, kept.TakeHash);
+            Assert.False(cache.TryGetValue(2, out _));
+        }
+
+        [Fact]
+        public void CacheDropsEveryTakeOfAnOccurrenceOnCacheClear() {
+            var cache = new VariancePatchStateCache(8);
+            cache.Set(1, StateForTake(takeHash: 1, phrasePosition: 960));
+            cache.Set(2, StateForTake(takeHash: 2, phrasePosition: 2400));
+
+            cache.RemoveForOccurrence(960, preEffectHash: 42, keepTakeHash: null);
+
+            Assert.False(cache.TryGetValue(1, out _));
+            Assert.True(cache.TryGetValue(2, out _));
+        }
+
+        static VariancePatchState StateForTake(ulong takeHash, int phrasePosition) {
+            return new VariancePatchState(
+                new[] { 1f },
+                null,
+                Result(new[] { 1f }),
+                takeHash: takeHash,
+                phrasePosition: phrasePosition,
+                preEffectHash: 42);
+        }
+
         static VariancePatchState State(float value) {
             return new VariancePatchState(
                 new[] { value },

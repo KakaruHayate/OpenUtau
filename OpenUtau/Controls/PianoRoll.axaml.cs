@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
@@ -1526,6 +1526,10 @@ namespace OpenUtau.App.Controls {
             args.Handled = true;
         }
 
+        public void OnLocalRetakeClick(object sender, RoutedEventArgs args) {
+            ViewModel?.NotesViewModel?.CycleLocalRetake();
+        }
+
         public void OnSnapDivMenuButton(object sender, RoutedEventArgs args) {
             SnapDivMenu.PlacementTarget = sender as Button;
             SnapDivMenu.Open();
@@ -1812,6 +1816,12 @@ namespace OpenUtau.App.Controls {
                 case Key.L:
                     if (isNone) {
                         notesVm.ShowExpressions = !notesVm.ShowExpressions;
+                        return true;
+                    }
+                    // Ctrl+L (Cmd+L on macOS) is the two-key cycle; the older
+                    // Ctrl+Shift+L stays as an alias so muscle memory keeps working.
+                    if (isCtrl || isBoth) {
+                        notesVm.CycleLocalRetake();
                         return true;
                     }
                     break;

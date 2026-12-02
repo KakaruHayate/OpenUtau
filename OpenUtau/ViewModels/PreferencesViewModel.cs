@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -146,7 +146,7 @@ namespace OpenUtau.App.ViewModels {
         [Reactive] public partial int DiffSingerStepsPitch { get; set; }
         [Reactive] public partial double DiffSingerDepth { get; set; }
         [Reactive] public partial bool DiffSingerTensorCache { get; set; }
-        [Reactive] public partial bool DiffSingerVarianceLocalPitchPatch { get; set; }
+        [Reactive] public partial bool DiffSingerRetakeStateCache { get; set; }
         [Reactive] public partial bool DiffSingerLangCodeHide { get; set; }
 
         // Advanced
@@ -236,7 +236,7 @@ namespace OpenUtau.App.ViewModels {
             DiffSingerStepsVariance = Preferences.Default.DiffSingerStepsVariance;
             DiffSingerStepsPitch = Preferences.Default.DiffSingerStepsPitch;
             DiffSingerTensorCache = Preferences.Default.DiffSingerTensorCache;
-            DiffSingerVarianceLocalPitchPatch = Preferences.Default.DiffSingerVarianceLocalPitchPatch;
+            DiffSingerRetakeStateCache = Preferences.Default.DiffSingerRetakeStateCache;
             DiffSingerLangCodeHide = Preferences.Default.DiffSingerLangCodeHide;
             SkipRenderingMutedTracks = Preferences.Default.SkipRenderingMutedTracks;
             ThemeName = Preferences.Default.ThemeName;
@@ -521,8 +521,8 @@ namespace OpenUtau.App.ViewModels {
                 value => Preferences.Default.DiffSingerDepth = value / 100);
             PersistOn(this.WhenAnyValue(vm => vm.DiffSingerTensorCache),
                 value => Preferences.Default.DiffSingerTensorCache = value);
-            PersistOn(this.WhenAnyValue(vm => vm.DiffSingerVarianceLocalPitchPatch),
-                value => Preferences.Default.DiffSingerVarianceLocalPitchPatch = value);
+            PersistOn(this.WhenAnyValue(vm => vm.DiffSingerRetakeStateCache),
+                value => Preferences.Default.DiffSingerRetakeStateCache = value);
             PersistOn(this.WhenAnyValue(vm => vm.DiffSingerLangCodeHide),
                 value => Preferences.Default.DiffSingerLangCodeHide = value);
             PersistOn(this.WhenAnyValue(vm => vm.SkipRenderingMutedTracks),

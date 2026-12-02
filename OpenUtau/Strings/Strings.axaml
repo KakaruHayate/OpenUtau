@@ -1,4 +1,4 @@
-﻿<ResourceDictionary xmlns="https://github.com/avaloniaui"
+<ResourceDictionary xmlns="https://github.com/avaloniaui"
                     xmlns:system="clr-namespace:System;assembly=mscorlib"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
@@ -711,6 +711,11 @@ Warning: this option removes custom presets.</system:String>
   <system:String x:Key="pianoroll.toggle.livepitch.fast">Live Pitch (Fast): auto-regenerate DiffSinger pitch after edits (fastest)</system:String>
   <system:String x:Key="pianoroll.toggle.livepitch.normal">Live Pitch (Normal): auto-regenerate DiffSinger pitch after edits</system:String>
   <system:String x:Key="pianoroll.toggle.mergephrases">Auto-merge nearby phrases (DiffSinger)</system:String>
+  <system:String x:Key="pianoroll.toggle.localretake.off">DiffSinger local retake: off (full re-render).</system:String>
+  <system:String x:Key="pianoroll.toggle.localretake.variance">DiffSinger local retake: variance only.</system:String>
+  <system:String x:Key="pianoroll.toggle.localretake.acoustic">DiffSinger local retake: variance + acoustic.</system:String>
+  <system:String x:Key="pianoroll.toggle.localretake.hint">Click or press {0} to cycle</system:String>
+  <system:String x:Key="pianoroll.toggle.localretake.unsupported">DiffSinger local retake: variance + acoustic. This voicebank does not support inpainting; the acoustic level splices the previous mel for the unedited frames.</system:String>
   <system:String x:Key="pianoroll.toggle.noteparams">View Note Parameters (\)</system:String>
   <system:String x:Key="pianoroll.toggle.overwritepitch">Toggle Overwrite Pitch Mode</system:String>
   <system:String x:Key="pianoroll.toggle.phoneme">View Phonemes (O)</system:String>
@@ -835,6 +840,7 @@ Warning: this option removes custom presets.</system:String>
   <system:String x:Key="prefs.appearance.uiscale">UI Scale</system:String>
   <system:String x:Key="prefs.cache">Cache</system:String>
   <system:String x:Key="prefs.cache.clearonquit">Clear cache on quit</system:String>
+  <system:String x:Key="prefs.cache.diffsingerretakestate">DiffSinger Retake State Cache</system:String>
   <system:String x:Key="prefs.cache.diffsingertensorcache">DiffSinger Tensor Cache</system:String>
   <system:String x:Key="prefs.caption">Preferences</system:String>
   <system:String x:Key="prefs.channel">Release Channel</system:String>
@@ -884,7 +890,6 @@ Warning: this option removes custom presets.</system:String>
   <system:String x:Key="prefs.rendering.diffsingersteps">DiffSinger Render Steps for Acoustic</system:String>
   <system:String x:Key="prefs.rendering.diffsingerstepspitch">DiffSinger Render Steps for Pitch</system:String>
   <system:String x:Key="prefs.rendering.diffsingerstepsvariance">DiffSinger Render Steps for Variance</system:String>
-  <system:String x:Key="prefs.rendering.diffsingervariancelocalpitchpatch">DiffSinger Local Variance Update for Pitch Edits</system:String>
   <system:String x:Key="prefs.rendering.gamebackend">GAME Inference Backend</system:String>
   <system:String x:Key="prefs.rendering.mergephrases">Phrase merge time (seconds)</system:String>
   <system:String x:Key="prefs.rendering.onnxgpu">GPU</system:String>

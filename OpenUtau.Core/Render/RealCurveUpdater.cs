@@ -103,6 +103,11 @@ namespace OpenUtau.Core.Render {
                     changed = true;
                 }
             }
+            if (changed) {
+                // The points on screen no longer cover whole occurrences, so the coverage
+                // bookkeeping must not claim they do; every phrase will refresh again.
+                RealCurveCoverageStore.Invalidate(part);
+            }
             return changed;
         }
 

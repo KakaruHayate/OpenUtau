@@ -226,6 +226,17 @@ namespace OpenUtau.Core.Ustx {
         public virtual string Sample { get; }
         public virtual string DefaultPhonemizer { get; }
         public virtual Encoding TextFileEncoding => Encoding.UTF8;
+        /// <summary>
+        /// Whether renders of this voicebank can keep the unchanged part of a phrase
+        /// (DiffSinger's use_inpaint contract). Used to tell the user that variance and
+        /// acoustic local retake are the same level for a voicebank without inpainting.
+        /// </summary>
+        public virtual bool SupportsAcousticInpaint => false;
+        /// <summary>
+        /// Drops any cached render reference for a phrase occurrence whose cached audio
+        /// was deleted, so the next render starts from a new take.
+        /// </summary>
+        public virtual void ForgetCachedReference(int phrasePosition, ulong preEffectHash) { }
         public virtual IList<USubbank> Subbanks { get; }
         public virtual IList<UOto> Otos => emptyOtos;
 

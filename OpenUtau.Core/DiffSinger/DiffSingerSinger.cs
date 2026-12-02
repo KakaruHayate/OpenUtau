@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -6,6 +6,7 @@ using System.Text;
 using K4os.Hash.xxHash;
 using OpenUtau.Classic;
 using OpenUtau.Classic.Hifisampler;
+using OpenUtau.Core.Render;
 using OpenUtau.Core.Ustx;
 using OpenUtau.Core.Util;
 using Serilog;
@@ -36,6 +37,62 @@ namespace OpenUtau.Core.DiffSinger {
         public override Encoding TextFileEncoding => voicebank.TextFileEncoding;
         public override IList<USubbank> Subbanks => subbanks;
         public override IList<UOto> Otos => otos;
+        public override bool SupportsAcousticInpaint => dsConfig?.use_inpaint == true;
+        public override void ForgetCachedReference(int phrasePosition, ulong preEffectHash) {
+            AcousticInpaintStates.RemoveOccurrence(phrasePosition, preEffectHash);
+            lock (audibleTakesLock) {
+                audibleTakes.Remove((phrasePosition, preEffectHash));
+            }
+            // The sidecars are keyed by structural identity, which is not derivable from
+            // the phrase alone, so they are found by the occurrence header they carry.
+            DiffSingerVarianceStateSidecar.DeleteOccurrence(phrasePosition, preEffectHash);
+            DiffSingerAcousticStateSidecar.DeleteOccurrence(phrasePosition, preEffectHash);
+            // The variance predictor also keeps the take in memory; clearing the audio must
+            // drop that reference too, or the next render republishes the cleared curves.
+            var predictor = variancePredictor;
+            if (predictor != null) {
+                lock (SessionLock) {
+                    predictor.RemoveForOccurrence(phrasePosition, preEffectHash);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Drops the in-memory variance references of one occurrence that belong to a take
+        /// other than the audible one. Called when a wav cache hit shows which take is on
+        /// disk: a reference kept from an earlier take must not patch the next edit.
+        /// </summary>
+        public void ForgetStaleVarianceReference(int phrasePosition, ulong preEffectHash, ulong audibleTakeHash) {
+            var predictor = variancePredictor;
+            if (predictor == null) {
+                return;
+            }
+            lock (SessionLock) {
+                predictor.RemoveStaleForOccurrence(phrasePosition, preEffectHash, audibleTakeHash);
+            }
+        }
+
+        /// <summary>
+        /// The take whose audio is currently on disk for a phrase occurrence, i.e. what the
+        /// user last heard there. Marked whenever a render is served from (or commits) the
+        /// wav cache and read when a sidecar state must pick its reference take.
+        /// </summary>
+        readonly Dictionary<(int position, ulong preEffectHash), ulong> audibleTakes = new();
+        readonly object audibleTakesLock = new object();
+
+        public void MarkAudibleTake(RenderPhrase phrase) {
+            lock (audibleTakesLock) {
+                audibleTakes[(phrase.position, phrase.preEffectHash)] = phrase.hash;
+            }
+        }
+
+        public ulong? GetAudibleTake(int phrasePosition, ulong preEffectHash) {
+            lock (audibleTakesLock) {
+                return audibleTakes.TryGetValue((phrasePosition, preEffectHash), out var takeHash)
+                    ? takeHash
+                    : null;
+            }
+        }
 
         Voicebank voicebank;
         List<string> errors = new List<string>();
@@ -63,6 +120,18 @@ namespace OpenUtau.Core.DiffSinger {
         /// result was an access violation inside onnxruntime rather than a managed exception.
         /// </summary>
         public object SessionLock { get; } = new object();
+        /// <summary>
+        /// Raw acoustic results kept for inpainting, keyed by the structural identity of
+        /// a phrase. Cleared when the models are freed; the mel is a few hundred KB to a
+        /// few MB for a long phrase, so it must not outlive the render sessions.
+        /// </summary>
+        public readonly AcousticInpaintStateCache AcousticInpaintStates = new AcousticInpaintStateCache(512, 256L * 1024 * 1024);
+        bool? acousticInpaintSupported;
+        /// <summary>
+        /// Whether the exported inpaint_mask input is bool (the current interface) or
+        /// float (exports made before the mask was changed to bool).
+        /// </summary>
+        public bool AcousticInpaintMaskIsBool { get; private set; }
         public bool HasPitchPredictor => File.Exists(Path.Join(Location, "dspitch", "dsconfig.yaml"));
         public bool HasVariancePredictor => File.Exists(Path.Join(Location,"dsvariance", "dsconfig.yaml"));
 
@@ -200,6 +269,31 @@ namespace OpenUtau.Core.DiffSinger {
             }
         }
 
+        /// <summary>
+        /// Whether the voicebank permits keeping frames. Validates the
+        /// <c>use_inpaint</c> declaration against the exported inputs and throws when
+        /// they disagree: silently rendering a mis-exported voicebank would make the
+        /// feature look like it works while the kept region is lost.
+        /// </summary>
+        public bool EnsureAcousticInpaintSupported(InferenceSession session) {
+            if (acousticInpaintSupported.HasValue) {
+                return acousticInpaintSupported.Value;
+            }
+            if (!dsConfig.use_inpaint) {
+                acousticInpaintSupported = false;
+                return false;
+            }
+            Type maskType = DiffSingerAcousticInpaint.ValidateModelInputs(
+                dsConfig.acoustic, session.InputNames,
+                name => session.InputMetadata[name].ElementType);
+            AcousticInpaintMaskIsBool = maskType == typeof(bool);
+            if (!AcousticInpaintMaskIsBool) {
+                Log.Debug($"DiffSinger: {Name} exports a float inpaint_mask; the bool interface is preferred.");
+            }
+            acousticInpaintSupported = true;
+            return true;
+        }
+
         public DsVocoder getVocoder() {
             // DirectML session creation, Run and disposal must not overlap.
             using var dmlScope = Onnx.EnterDmlScope();
@@ -299,6 +393,9 @@ namespace OpenUtau.Core.DiffSinger {
                 pitchPredictor = null;
                 variancePredictor?.Dispose();
                 variancePredictor = null;
+                AcousticInpaintStates.Clear();
+                acousticInpaintSupported = null;
+                AcousticInpaintMaskIsBool = false;
                 DiffSingerRealCurveScheduler.CancelAll();
             }
         }
