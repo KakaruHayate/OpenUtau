@@ -230,6 +230,12 @@ namespace OpenUtau.Core.Util {
             public int DiffSingerStepsVariance = 20;
             public int DiffSingerStepsPitch = 10;
             public bool DiffSingerTensorCache = true;
+            /// <summary>
+            /// Persist and lazily refresh the retake render state (DiffSinger). Turning
+            /// this off restores the pre-refactor behaviour: real curves are recomputed
+            /// on every pass and the retake state only lives in the in-process caches.
+            /// </summary>
+            public bool DiffSingerRetakeStateCache = true;
             /// <summary>Legacy; migrated to <see cref="DiffSingerLocalRetakeLevel"/> on load.</summary>
             public bool DiffSingerVarianceLocalPitchPatch = false;
             /// <summary>

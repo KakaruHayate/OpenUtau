@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -371,6 +371,9 @@ namespace OpenUtau.Core.Render {
                 var renderEvents = phrase.renderer.SupportsRealCurve
                     ? new RenderPhraseEvents(realCurves => {
                         publishedUpdates = PublishRealCurveUpdates(request.part, phrase, realCurves);
+                        if (publishedUpdates != null) {
+                            RealCurveCoverageStore.Record(request.part, phrase, publishedUpdates);
+                        }
                     })
                     : null;
 
@@ -430,9 +433,19 @@ namespace OpenUtau.Core.Render {
                 // Progressive waveform: coalesced to a ~10 Hz repaint rate.
                 WaveformRefresh.Request();
                 if (publishedUpdates == null) {
-                    publishedUpdates = PublishRealCurveUpdates(request.part, phrase);
-                }
-                if (coverageRanges != null && publishedUpdates != null) {
+                    // A wav cache hit replays the take whose real curves were already
+                    // published. Recomputing them would call the variance model again and
+                    // churn the retake state caches for every phrase of the song.
+                    if (RealCurveCoverageStore.TryGet(request.part, phrase, out var coveredRanges)) {
+                        AccumulateCoverage(coverageRanges, request.part, coveredRanges);
+                    } else {
+                        publishedUpdates = PublishRealCurveUpdates(request.part, phrase);
+                        if (publishedUpdates != null) {
+                            RealCurveCoverageStore.Record(request.part, phrase, publishedUpdates);
+                            AccumulateCoverage(coverageRanges, request.part, publishedUpdates);
+                        }
+                    }
+                } else {
                     AccumulateCoverage(coverageRanges, request.part, publishedUpdates);
                 }
                 DocManager.Inst.ExecuteCmd(new PhraseRenderStateNotification(request.part, phrase, true));
@@ -488,9 +501,12 @@ namespace OpenUtau.Core.Render {
         }
 
         private static void AccumulateCoverage(
-            Dictionary<UVoicePart, List<(int start, int end)>> coverage,
+            Dictionary<UVoicePart, List<(int start, int end)>>? coverage,
             UVoicePart part,
             RealCurveUpdate[] updates) {
+            if (coverage == null) {
+                return;
+            }
             if (!coverage.TryGetValue(part, out var ranges)) {
                 ranges = new List<(int start, int end)>();
                 coverage[part] = ranges;
@@ -500,6 +516,20 @@ namespace OpenUtau.Core.Render {
                     ranges.Add((update.startTick, update.endTick));
                 }
             }
+        }
+
+        private static void AccumulateCoverage(
+            Dictionary<UVoicePart, List<(int start, int end)>>? coverage,
+            UVoicePart part,
+            IReadOnlyList<(int start, int end)> ranges) {
+            if (coverage == null || ranges.Count == 0) {
+                return;
+            }
+            if (!coverage.TryGetValue(part, out var accumulated)) {
+                accumulated = new List<(int start, int end)>();
+                coverage[part] = accumulated;
+            }
+            accumulated.AddRange(ranges);
         }
 
         private (RenderPhrase phrase, double offsetMs, double estimatedLengthMs, RenderPartRequest request)[] OrderForPlayback(

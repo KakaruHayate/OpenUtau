@@ -77,6 +77,10 @@ namespace OpenUtau.Core.DiffSinger {
             UProject project,
             UVoicePart part,
             CancellationToken cancellationToken) {
+            // The edit queued a phrase rebuild; its hashes are what decide which phrases
+            // actually changed. Waiting here keeps the coverage check from matching the
+            // previous take of every phrase, which would skip the refresh entirely.
+            part.WaitPhraseSource(TimeSpan.FromSeconds(2));
             RenderPhrase[] phrases;
             lock (project) {
                 if (!project.parts.Contains(part) ||
@@ -95,7 +99,16 @@ namespace OpenUtau.Core.DiffSinger {
                 if (cancellationToken.IsCancellationRequested) {
                     return Array.Empty<RealCurveUpdate>();
                 }
-                updates.AddRange(RealCurveUpdater.LoadPhraseUpdates(part, phrase));
+                // A phrase whose take did not change keeps the curves already on screen;
+                // only the phrases the edit actually touched need the variance model.
+                if (RealCurveCoverageStore.TryGet(part, phrase, out _)) {
+                    continue;
+                }
+                var phraseUpdates = RealCurveUpdater.LoadPhraseUpdates(part, phrase);
+                if (phraseUpdates.Length > 0) {
+                    RealCurveCoverageStore.Record(part, phrase, phraseUpdates);
+                    updates.AddRange(phraseUpdates);
+                }
             }
             return updates;
         }
