@@ -135,53 +135,6 @@ namespace OpenUtau.Core {
             Assert.Equal(3, curve.realXs.Count);
         }
 
-        [Fact]
-        public void ApplyRestrictedToRetakeRangesKeepsPointsOutsideThem() {
-            var project = CreateProjectWithCurve(out var part, out var curve);
-            RealCurveUpdater.ClearRefreshScope(part);
-            curve.realXs.AddRange(new[] { 0, 0, 10, 100, 100, 110 });
-            curve.realYs.AddRange(new[] { -1, 10, 20, -1, 30, 40 });
-            RealCurveUpdater.RestrictRefreshTo(part, new[] { (100, 105) });
-            var update = new RealCurveUpdate(
-                Ene,
-                phraseHash: 42,
-                startTick: 100,
-                endTick: 110,
-                xs: new[] { 100, 100, 105, 110 },
-                ys: new[] { -1, 300, 400, 500 });
-
-            bool changed = RealCurveUpdater.Apply(
-                project, part, new[] { update }, new HashSet<ulong> { 42 });
-
-            Assert.True(changed);
-            // Only 100..105 was retaken: the point at 110 keeps its old value.
-            Assert.Equal(new[] { 0, 0, 10, 100, 100, 105, 110 }, curve.realXs);
-            Assert.Equal(new[] { -1, 10, 20, -1, 300, 400, 40 }, curve.realYs);
-            RealCurveUpdater.ClearRefreshScope(part);
-        }
-
-        [Fact]
-        public void ClearingTheRetakeScopeRestoresWholePhraseUpdates() {
-            var project = CreateProjectWithCurve(out var part, out var curve);
-            RealCurveUpdater.ClearRefreshScope(part);
-            curve.realXs.AddRange(new[] { 0, 0, 10, 100, 100, 110 });
-            curve.realYs.AddRange(new[] { -1, 10, 20, -1, 30, 40 });
-            RealCurveUpdater.RestrictRefreshTo(part, new[] { (100, 105) });
-            RealCurveUpdater.ClearRefreshScope(part);
-            var update = new RealCurveUpdate(
-                Ene,
-                phraseHash: 42,
-                startTick: 100,
-                endTick: 110,
-                xs: new[] { 100, 100, 105, 110 },
-                ys: new[] { -1, 300, 400, 500 });
-
-            RealCurveUpdater.Apply(project, part, new[] { update }, new HashSet<ulong> { 42 });
-
-            Assert.Equal(new[] { 0, 0, 10, 100, 100, 105, 110 }, curve.realXs);
-            Assert.Equal(new[] { -1, 10, 20, -1, 300, 400, 500 }, curve.realYs);
-        }
-
         static UProject CreateProjectWithCurve(out UVoicePart part, out UCurve curve) {
             var project = new UProject();
             var descriptor = new UExpressionDescriptor("energy", Ene, 0, 100, 0) {

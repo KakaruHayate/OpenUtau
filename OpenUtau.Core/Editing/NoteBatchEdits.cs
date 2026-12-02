@@ -591,13 +591,6 @@ namespace OpenUtau.Core.Editing {
             };
             DocManager.Inst.PostOnUIThread(() => {
                 var all = new List<UCommand>();
-                if (cleared.Count > 0 && !fastRealtime) {
-                    // The pitch retake must not rewrite the real curves outside the
-                    // frames it retook; otherwise a one-note load changes the whole
-                    // segment's real tension/energy curves. Live pitch does not run a
-                    // render pass, so it has nothing to scope.
-                    Render.RealCurveUpdater.RestrictRefreshTo(part, cleared);
-                }
                 if (points.Count > 0 && pitdDescriptor != null) {
                     // Same curve as one command per point, but one undo step and one publish.
                     // part.curves is only touched here, on the UI thread.

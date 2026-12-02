@@ -355,10 +355,6 @@ namespace OpenUtau.Core {
                     if (realCurvesNotif.part is UVoicePart voicePart) {
                         RealCurveUpdater.Apply(Project, voicePart, realCurvesNotif.updates);
                     }
-                } else if (cmd is PartRenderedNotification partRenderedNotif
-                    && partRenderedNotif.part is UVoicePart renderedVoicePart) {
-                    // A completed pass has consumed any pitch-retake real-curve scope.
-                    RealCurveUpdater.ClearRefreshScope(renderedVoicePart);
                 } else if (cmd is RealCurveCoverageNotification coverageNotif) {
                     if (coverageNotif.part is UVoicePart coveragePart) {
                         RealCurveUpdater.TrimToCoverage(Project, coveragePart, coverageNotif.ranges);
