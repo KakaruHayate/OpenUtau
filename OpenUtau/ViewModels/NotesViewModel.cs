@@ -734,7 +734,12 @@ namespace OpenUtau.App.ViewModels {
                     ? "pianoroll.toggle.localretake.acoustic"
                     : "pianoroll.toggle.localretake.unsupported",
             };
-            LocalRetakeToolTip = ThemeManager.GetString(tooltipKey);
+            // The shortcut text is platform-specific (Cmd on macOS), so it is appended
+            // here instead of being baked into every translated tooltip.
+            string shortcut = OS.IsMacOS() ? "Cmd+L" : "Ctrl+L";
+            string hint = string.Format(
+                ThemeManager.GetString("pianoroll.toggle.localretake.hint"), shortcut);
+            LocalRetakeToolTip = $"{ThemeManager.GetString(tooltipKey)} {hint}";
         }
 
         private void DeselectNote(UNote note) {

@@ -711,10 +711,11 @@ Warning: this option removes custom presets.</system:String>
   <system:String x:Key="pianoroll.toggle.livepitch.fast">Live Pitch (Fast): auto-regenerate DiffSinger pitch after edits (fastest)</system:String>
   <system:String x:Key="pianoroll.toggle.livepitch.normal">Live Pitch (Normal): auto-regenerate DiffSinger pitch after edits</system:String>
   <system:String x:Key="pianoroll.toggle.mergephrases">Auto-merge nearby phrases (DiffSinger)</system:String>
-  <system:String x:Key="pianoroll.toggle.localretake.off">DiffSinger local retake: off (full re-render). Click or press Ctrl+Shift+L to cycle</system:String>
-  <system:String x:Key="pianoroll.toggle.localretake.variance">DiffSinger local retake: variance only. Click or press Ctrl+Shift+L to cycle</system:String>
-  <system:String x:Key="pianoroll.toggle.localretake.acoustic">DiffSinger local retake: variance + acoustic. Click or press Ctrl+Shift+L to cycle</system:String>
-  <system:String x:Key="pianoroll.toggle.localretake.unsupported">DiffSinger local retake: variance + acoustic. This voicebank does not support inpainting, so it behaves like variance only. Click or press Ctrl+Shift+L to cycle</system:String>
+  <system:String x:Key="pianoroll.toggle.localretake.off">DiffSinger local retake: off (full re-render).</system:String>
+  <system:String x:Key="pianoroll.toggle.localretake.variance">DiffSinger local retake: variance only.</system:String>
+  <system:String x:Key="pianoroll.toggle.localretake.acoustic">DiffSinger local retake: variance + acoustic.</system:String>
+  <system:String x:Key="pianoroll.toggle.localretake.hint">Click or press {0} to cycle</system:String>
+  <system:String x:Key="pianoroll.toggle.localretake.unsupported">DiffSinger local retake: variance + acoustic. This voicebank does not support inpainting, so it behaves like variance only.</system:String>
   <system:String x:Key="pianoroll.toggle.noteparams">View Note Parameters (\)</system:String>
   <system:String x:Key="pianoroll.toggle.overwritepitch">Toggle Overwrite Pitch Mode</system:String>
   <system:String x:Key="pianoroll.toggle.phoneme">View Phonemes (O)</system:String>

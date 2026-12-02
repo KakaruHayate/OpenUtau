@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
@@ -1818,7 +1818,9 @@ namespace OpenUtau.App.Controls {
                         notesVm.ShowExpressions = !notesVm.ShowExpressions;
                         return true;
                     }
-                    if (isBoth) {
+                    // Ctrl+L (Cmd+L on macOS) is the two-key cycle; the older
+                    // Ctrl+Shift+L stays as an alias so muscle memory keeps working.
+                    if (isCtrl || isBoth) {
                         notesVm.CycleLocalRetake();
                         return true;
                     }

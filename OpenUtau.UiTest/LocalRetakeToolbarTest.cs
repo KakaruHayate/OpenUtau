@@ -60,6 +60,74 @@ namespace OpenUtau.UiTest {
             HeadlessUi.SaveScreenshot(window, nameof(LocalRetakeToolbarTest) + "-" + name);
         }
 
+        /// <summary>The tooltip is the translated text plus the platform-specific shortcut hint.</summary>
+        static string ExpectedTooltip(Window window, string key) {
+            string shortcut = OperatingSystem.IsMacOS() ? "Cmd+L" : "Ctrl+L";
+            string hint = string.Format(
+                window.FindResource("pianoroll.toggle.localretake.hint") as string ?? "{0}", shortcut);
+            return $"{window.FindResource(key) as string} {hint}";
+        }
+
+        /// <summary>
+        /// The level cycles with the two-key Ctrl+L (Cmd+L on macOS); the older
+        /// Ctrl+Shift+L combination keeps working as an alias.
+        /// </summary>
+        [Fact]
+        public void CtrlLCyclesTheLevelAndCtrlShiftLStillWorks() {
+            HeadlessUi.Run(() => {
+                MainWindowTest.InitCore();
+                var document = DocManager.Inst;
+                document.ExecuteCmd(new LoadProjectNotification(Core.Format.Ustx.Create()));
+                HeadlessUi.Errors.Clear();
+                var preRender = Preferences.Default.PreRender;
+                var previousLevel = Preferences.Default.DiffSingerLocalRetakeLevel;
+                Preferences.Default.PreRender = false;
+                Preferences.Default.DiffSingerLocalRetakeLevel = (int)DiffSingerLocalRetake.Off;
+                var project = document.Project;
+                project.tracks[0].Singer = new DsSinger(true);
+                project.tracks[0].Phonemizer = new OnePhonemePhonemizer();
+                project.tracks[0].RendererSettings.renderer = Renderers.DIFFSINGER;
+                project.tracks[0].RendererSettings.Renderer = new DiffSingerRenderer();
+                var model = new PianoRollViewModel();
+                var pianoRoll = new PianoRoll(model);
+                model.PlaybackViewModel = new PlaybackViewModel();
+                var window = new Window { Width = 1600, Height = 800, Content = pianoRoll };
+                try {
+                    window.Show();
+                    pianoRoll.InitializePianoRollWindowAsync();
+                    var part = new UVoicePart { trackNo = 0, position = 0, Duration = 1920 };
+                    part.notes.Add(project.CreateNote(60, 0, 480));
+                    document.ExecuteCmd(new AddPartCommand(project, part));
+                    document.ExecuteCmd(new LoadPartNotification(part, project, 0));
+                    pianoRoll.AttachExpressions();
+                    HeadlessUi.Flush();
+                    HeadlessUi.Errors.Clear();
+
+                    var notesVm = model.NotesViewModel;
+                    Assert.True(notesVm.IsDiffSinger);
+                    Assert.Equal((int)DiffSingerLocalRetake.Off, notesVm.LocalRetakeLevel);
+
+                    pianoRoll.Focus();
+                    window.KeyPress(Key.L, RawInputModifiers.Control, PhysicalKey.L, "l");
+                    HeadlessUi.Flush();
+                    Assert.Equal((int)DiffSingerLocalRetake.Variance, notesVm.LocalRetakeLevel);
+
+                    window.KeyPress(Key.L, RawInputModifiers.Control | RawInputModifiers.Shift,
+                        PhysicalKey.L, "l");
+                    HeadlessUi.Flush();
+                    Assert.Equal((int)DiffSingerLocalRetake.VarianceAndAcoustic, notesVm.LocalRetakeLevel);
+
+                    Assert.Empty(HeadlessUi.Errors.Snapshot());
+                } finally {
+                    HeadlessUi.Flush();
+                    window.Close();
+                    Preferences.Default.DiffSingerLocalRetakeLevel = previousLevel;
+                    Preferences.Default.PreRender = preRender;
+                    document.ExecuteCmd(new LoadProjectNotification(Core.Format.Ustx.Create()));
+                }
+            });
+        }
+
         [Fact]
         public void CyclesThreeLevelsAndCollapsesThemWithoutInpainting() {
             HeadlessUi.Run(() => {
@@ -98,7 +166,7 @@ namespace OpenUtau.UiTest {
                         .SingleOrDefault(b => b.Name == "LocalRetakeButton");
                     Assert.NotNull(button);
                     Assert.True(button!.IsEffectivelyVisible, "The local retake button is hidden");
-                    Assert.Equal(window.FindResource("pianoroll.toggle.localretake.off") as string,
+                    Assert.Equal(ExpectedTooltip(window, "pianoroll.toggle.localretake.off"),
                         ToolTip.GetTip(button) as string);
 
                     // Inpainting voicebank: off -> variance -> acoustic -> off.
@@ -115,7 +183,7 @@ namespace OpenUtau.UiTest {
                     Assert.Equal((int)DiffSingerLocalRetake.VarianceAndAcoustic, notesVm.LocalRetakeLevel);
                     Assert.True(notesVm.LocalRetakeAcoustic);
                     SaveScreenshot(window, "acoustic");
-                    Assert.Equal(window.FindResource("pianoroll.toggle.localretake.acoustic") as string,
+                    Assert.Equal(ExpectedTooltip(window, "pianoroll.toggle.localretake.acoustic"),
                         notesVm.LocalRetakeToolTip);
                     Click(window, button);
                     Assert.Equal((int)DiffSingerLocalRetake.Off, notesVm.LocalRetakeLevel);
@@ -130,7 +198,7 @@ namespace OpenUtau.UiTest {
                     Assert.False(notesVm.InpaintSupported);
                     Assert.True(notesVm.LocalRetakeAcoustic);
                     Assert.False(notesVm.LocalRetakeVariance);
-                    Assert.Equal(window.FindResource("pianoroll.toggle.localretake.unsupported") as string,
+                    Assert.Equal(ExpectedTooltip(window, "pianoroll.toggle.localretake.unsupported"),
                         notesVm.LocalRetakeToolTip);
                     Click(window, button);
                     Assert.Equal((int)DiffSingerLocalRetake.Off, notesVm.LocalRetakeLevel);
