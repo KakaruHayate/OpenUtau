@@ -164,6 +164,53 @@ namespace OpenUtau.Core {
         }
 
         [Fact]
+        public void RecordingALaterTakeInvalidatesAnEarlierTakeWithADifferentEnd() {
+            var (project, track, part) = PhraseSourceHashTest.BuildFixture();
+            var before = RenderPhrase.FromPart(project, track, part)[0];
+            int beforeLocalEnd = before.end - part.position;
+            RealCurveCoverageStore.Record(part, before, new[] {
+                Update("ene", before, 0, beforeLocalEnd - 10),
+            });
+            Assert.True(RealCurveCoverageStore.TryGet(part, before, out _));
+
+            // A length edit changes End but keeps Position; the new take overwrites the
+            // shared span, so the earlier take must no longer claim it is on screen.
+            var note1 = part.notes.ElementAt(1);
+            note1.duration = 400;
+            note1.ExtendedDuration = note1.duration;
+            foreach (var phoneme in part.phonemes) {
+                phoneme.Validate(new ValidateOptions(), project, track, part, phoneme.Parent);
+            }
+            var after = RenderPhrase.FromPart(project, track, part)[0];
+            Assert.Equal(before.position, after.position);
+            Assert.NotEqual(before.end, after.end);
+            int afterLocalEnd = after.end - part.position;
+            RealCurveCoverageStore.Record(part, after, new[] {
+                Update("ene", after, 0, afterLocalEnd - 10),
+            });
+
+            Assert.False(RealCurveCoverageStore.TryGet(part, before, out _));
+            Assert.True(RealCurveCoverageStore.TryGet(part, after, out _));
+        }
+
+        [Fact]
+        public void TogglingTheFeatureOffInvalidatesCoverageThatCouldGoStale() {
+            var (project, track, part) = PhraseSourceHashTest.BuildFixture();
+            var phrase = RenderPhrase.FromPart(project, track, part)[0];
+            RealCurveCoverageStore.Record(part, phrase, new[] {
+                Update("ene", phrase, 0, 20),
+            });
+            Assert.True(RealCurveCoverageStore.TryGet(part, phrase, out _));
+
+            // Edits published while the feature is off are not recorded, so the old
+            // entries must not survive the disabled period.
+            Preferences.Default.DiffSingerRetakeStateCache = false;
+            Assert.False(RealCurveCoverageStore.TryGet(part, phrase, out _));
+            Preferences.Default.DiffSingerRetakeStateCache = true;
+            Assert.False(RealCurveCoverageStore.TryGet(part, phrase, out _));
+        }
+
+        [Fact]
         public void FeatureFlagRestoresTheOldAlwaysRefreshBehaviour() {
             var (project, track, part) = PhraseSourceHashTest.BuildFixture();
             var phrase = RenderPhrase.FromPart(project, track, part)[0];

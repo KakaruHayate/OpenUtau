@@ -53,6 +53,7 @@ namespace OpenUtau.Core.Render {
         static long accessSequence;
         static long skippedCount;
         static long recordedCount;
+        static bool enabledLastSeen = Preferences.Default.DiffSingerRetakeStateCache;
 
         internal static long SkippedCount => Interlocked.Read(ref skippedCount);
         internal static long RecordedCount => Interlocked.Read(ref recordedCount);
@@ -77,10 +78,10 @@ namespace OpenUtau.Core.Render {
         /// </summary>
         public static bool TryGet(UVoicePart part, RenderPhrase phrase, out (int start, int end)[] ranges) {
             ranges = Array.Empty<(int, int)>();
-            if (!Preferences.Default.DiffSingerRetakeStateCache) {
-                return false;
-            }
             lock (gate) {
+                if (!SyncEnabledState()) {
+                    return false;
+                }
                 if (!parts.TryGetValue(part, out var entries) ||
                     !entries.TryGetValue(new OccurrenceKey(phrase), out var entry) ||
                     entry.TakeHash != phrase.hash) {
@@ -99,9 +100,6 @@ namespace OpenUtau.Core.Render {
         /// take are on screen".
         /// </summary>
         public static void Record(UVoicePart part, RenderPhrase phrase, IReadOnlyList<RealCurveUpdate> updates) {
-            if (!Preferences.Default.DiffSingerRetakeStateCache) {
-                return;
-            }
             var ranges = updates
                 .Where(update => update.IsValid)
                 .Select(update => (update.startTick, update.endTick))
@@ -111,14 +109,22 @@ namespace OpenUtau.Core.Render {
             }
             var merged = RealCurveUpdater.MergeRanges(ranges);
             lock (gate) {
+                if (!SyncEnabledState()) {
+                    return;
+                }
                 var entries = parts.GetOrCreateValue(part);
-                // One phrase slot shows one take. An edit changes preEffectHash and would
-                // otherwise leave the earlier take's entry behind, so an undo back to that
-                // take could claim its old curves are still on screen.
-                var siblings = entries.Keys
-                    .Where(key => key.Position == phrase.position && key.End == phrase.end)
+                // A publication overwrites the curve points of its tick range. Drop any
+                // earlier take that names the same phrase slot: an edit changes
+                // preEffectHash and can change End (length) or Position (start), but the
+                // occurrence keeps at least one endpoint, so matching either endpoint
+                // catches it. Range overlap is not used here on purpose: adjacent phrases'
+                // head/tail frames overlap at the boundary, and evicting each other would
+                // defeat the lazy refresh on every pass.
+                var stale = entries
+                    .Where(pair => pair.Key.Position == phrase.position || pair.Key.End == phrase.end)
+                    .Select(pair => pair.Key)
                     .ToArray();
-                foreach (var key in siblings) {
+                foreach (var key in stale) {
                     entries.Remove(key);
                 }
                 entries[new OccurrenceKey(phrase)] = new Entry {
@@ -127,12 +133,12 @@ namespace OpenUtau.Core.Render {
                     LastUsed = ++accessSequence,
                 };
                 if (entries.Count > MaxEntriesPerPart) {
-                    var stale = entries
+                    var evicted = entries
                         .OrderBy(pair => pair.Value.LastUsed)
                         .Take(entries.Count - MaxEntriesPerPart)
                         .Select(pair => pair.Key)
                         .ToArray();
-                    foreach (var key in stale) {
+                    foreach (var key in evicted) {
                         entries.Remove(key);
                     }
                 }
@@ -156,6 +162,20 @@ namespace OpenUtau.Core.Render {
             lock (gate) {
                 return parts.TryGetValue(part, out var entries) ? entries.Count : 0;
             }
+        }
+
+        /// <summary>
+        /// Called under <see cref="gate"/> before any lookup or record. Edits published while
+        /// the feature is off are not recorded, so coverage recorded before the flag changed
+        /// may claim curves the part no longer shows; drop it when the flag flips.
+        /// </summary>
+        static bool SyncEnabledState() {
+            bool enabled = Preferences.Default.DiffSingerRetakeStateCache;
+            if (enabled != enabledLastSeen) {
+                parts.Clear();
+                enabledLastSeen = enabled;
+            }
+            return enabled;
         }
     }
 }

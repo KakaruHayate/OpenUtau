@@ -168,6 +168,21 @@ namespace OpenUtau.Core {
                 out _, out _));
         }
 
+        [Fact]
+        public void TruncatedSpeakerPayloadIsRejected() {
+            var state = MakeState(seed: 4, totalFrames: 20);
+            DiffSingerVarianceStateSidecar.Save(61, ModelHash, Snapshot(61, 1, state));
+            string path = DiffSingerVarianceStateSidecar.PathFor(61);
+            var bytes = File.ReadAllBytes(path);
+            // 48 byte header + 18 byte take header + 20 float32 pitch = 146; cut 40 bytes
+            // into the 20 * 4 value float16 speaker payload.
+            File.WriteAllBytes(path, bytes.Take(146 + 40).ToArray());
+
+            Assert.False(DiffSingerVarianceStateSidecar.TryLoad(
+                61, ModelHash, 20, preferredTakeHash: 1, takeHasAudio: null, out _, out _));
+            Assert.False(File.Exists(path));
+        }
+
         static VarianceRetakeSnapshot Snapshot(
                 ulong key, ulong takeHash, VariancePatchState state, int phrasePosition = 960) {
             return new VarianceRetakeSnapshot(key, takeHash, state, phrasePosition, preEffectHash: 42);

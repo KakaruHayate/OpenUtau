@@ -219,8 +219,11 @@ namespace OpenUtau.Core.DiffSinger {
             }
             var manifest = new Manifest();
             for (int i = 0; i < takeCount; i++) {
+                EnsureRemaining(reader, 8 + 8, "take header");
                 ulong takeHash = reader.ReadUInt64();
                 long lastUsed = reader.ReadInt64();
+                // Fail a truncated manifest before sizing the mel from its header.
+                EnsureRemaining(reader, (long)totalFrames * bins * sizeof(ushort), "mel");
                 var mel = new float[totalFrames * bins];
                 for (int value = 0; value < mel.Length; value++) {
                     mel[value] = DiffSingerVarianceStateSidecar.Float16BitsToFloat(reader.ReadUInt16());
@@ -240,12 +243,14 @@ namespace OpenUtau.Core.DiffSinger {
                     }
                     int kind = reader.ReadByte();
                     if (kind == 0) {
+                        EnsureRemaining(reader, (long)totalFrames * valuesPerFrame * sizeof(float), "condition");
                         var values = new float[totalFrames * valuesPerFrame];
                         for (int value = 0; value < values.Length; value++) {
                             values[value] = reader.ReadSingle();
                         }
                         conditions[c] = new AcousticCondition(name, values, valuesPerFrame);
                     } else {
+                        EnsureRemaining(reader, (long)totalFrames * sizeof(ulong), "condition hash");
                         var hashes = new ulong[totalFrames];
                         for (int frame = 0; frame < totalFrames; frame++) {
                             hashes[frame] = reader.ReadUInt64();
@@ -262,6 +267,14 @@ namespace OpenUtau.Core.DiffSinger {
                 });
             }
             return manifest;
+        }
+
+        /// <summary>Rejects a truncated manifest before an array is sized from its header.</summary>
+        static void EnsureRemaining(BinaryReader reader, long bytes, string what) {
+            long remaining = reader.BaseStream.Length - reader.BaseStream.Position;
+            if (bytes < 0 || bytes > remaining) {
+                throw new InvalidDataException($"Truncated sidecar ({what}).");
+            }
         }
 
         static void WriteManifest(

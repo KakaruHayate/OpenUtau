@@ -258,17 +258,22 @@ namespace OpenUtau.Core.DiffSinger {
             }
             var manifest = new Manifest();
             for (int i = 0; i < takeCount; i++) {
+                EnsureRemaining(reader, 8 + 8 + 2, "take header");
                 var entry = new ManifestEntry {
                     TakeHash = reader.ReadUInt64(),
                     LastUsed = reader.ReadInt64(),
                 };
                 int channelBits = reader.ReadUInt16();
+                // A truncated manifest must fail before the arrays below are allocated, or
+                // a corrupt width would cause a large allocation for a file that is short.
+                EnsureRemaining(reader, (long)totalFrames * sizeof(float), "pitch");
                 var pitch = new float[totalFrames];
                 for (int frame = 0; frame < totalFrames; frame++) {
                     pitch[frame] = reader.ReadSingle();
                 }
                 float[]? speakerEmbed = null;
                 if (speakerLength >= 0) {
+                    EnsureRemaining(reader, (long)speakerLength * sizeof(ushort), "speaker embedding");
                     speakerEmbed = new float[speakerLength];
                     for (int value = 0; value < speakerLength; value++) {
                         speakerEmbed[value] = Float16BitsToFloat(reader.ReadUInt16());
@@ -302,11 +307,24 @@ namespace OpenUtau.Core.DiffSinger {
             if ((channelBits & (1 << channel)) == 0) {
                 return null;
             }
+            EnsureRemaining(reader, (long)totalFrames * sizeof(float), "variance channel");
             var values = new float[totalFrames];
             for (int frame = 0; frame < totalFrames; frame++) {
                 values[frame] = reader.ReadSingle();
             }
             return values;
+        }
+
+        /// <summary>
+        /// Rejects a truncated manifest before an array is sized from its header. The frame
+        /// and width bounds alone still allow a large allocation from a file that cannot
+        /// contain the payload.
+        /// </summary>
+        static void EnsureRemaining(BinaryReader reader, long bytes, string what) {
+            long remaining = reader.BaseStream.Length - reader.BaseStream.Position;
+            if (bytes < 0 || bytes > remaining) {
+                throw new InvalidDataException($"Truncated sidecar ({what}).");
+            }
         }
 
         static void WriteManifest(

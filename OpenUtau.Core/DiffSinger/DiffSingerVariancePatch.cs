@@ -35,6 +35,11 @@ namespace OpenUtau.Core.DiffSinger {
 
     internal sealed class VariancePatchStateCache {
         readonly int capacity;
+        /// <summary>
+        /// The cache is written by the render thread after the audio commit and read/updated
+        /// by the real-curve scheduler, so every access is synchronized.
+        /// </summary>
+        readonly object gate = new();
         readonly Dictionary<ulong, LinkedListNode<(ulong key, VariancePatchState state)>> entries = new();
         readonly LinkedList<(ulong key, VariancePatchState state)> recency = new();
 
@@ -45,39 +50,59 @@ namespace OpenUtau.Core.DiffSinger {
             this.capacity = capacity;
         }
 
-        internal int Count => entries.Count;
+        internal int Count {
+            get {
+                lock (gate) {
+                    return entries.Count;
+                }
+            }
+        }
 
-        internal bool Contains(ulong key) => entries.ContainsKey(key);
+        internal bool Contains(ulong key) {
+            lock (gate) {
+                return entries.ContainsKey(key);
+            }
+        }
 
         internal bool TryGetValue(ulong key, out VariancePatchState state) {
-            if (!entries.TryGetValue(key, out var node)) {
-                state = null!;
-                return false;
+            lock (gate) {
+                if (!entries.TryGetValue(key, out var node)) {
+                    state = null!;
+                    return false;
+                }
+                recency.Remove(node);
+                recency.AddFirst(node);
+                state = node.Value.state;
+                return true;
             }
-            recency.Remove(node);
-            recency.AddFirst(node);
-            state = node.Value.state;
-            return true;
         }
 
         internal void Set(ulong key, VariancePatchState state) {
-            if (entries.TryGetValue(key, out var existing)) {
-                existing.Value = (key, state);
-                recency.Remove(existing);
-                recency.AddFirst(existing);
-                return;
+            lock (gate) {
+                if (entries.TryGetValue(key, out var existing)) {
+                    existing.Value = (key, state);
+                    recency.Remove(existing);
+                    recency.AddFirst(existing);
+                    return;
+                }
+                var node = recency.AddFirst((key, state));
+                entries.Add(key, node);
+                if (entries.Count <= capacity) {
+                    return;
+                }
+                var oldest = recency.Last!;
+                recency.RemoveLast();
+                entries.Remove(oldest.Value.key);
             }
-            var node = recency.AddFirst((key, state));
-            entries.Add(key, node);
-            if (entries.Count <= capacity) {
-                return;
-            }
-            var oldest = recency.Last!;
-            recency.RemoveLast();
-            entries.Remove(oldest.Value.key);
         }
 
         internal void Remove(ulong key) {
+            lock (gate) {
+                RemoveLocked(key);
+            }
+        }
+
+        void RemoveLocked(ulong key) {
             if (entries.TryGetValue(key, out var node)) {
                 entries.Remove(key);
                 recency.Remove(node);
@@ -90,14 +115,16 @@ namespace OpenUtau.Core.DiffSinger {
         /// Keys contain sampling settings, so an occurrence can own several states.
         /// </summary>
         internal void RemoveForOccurrence(int phrasePosition, ulong preEffectHash, ulong? keepTakeHash) {
-            var stale = entries.Values
-                .Where(node => node.Value.state.PhrasePosition == phrasePosition
-                    && node.Value.state.PreEffectHash == preEffectHash
-                    && (!keepTakeHash.HasValue || node.Value.state.TakeHash != keepTakeHash.Value))
-                .Select(node => node.Value.key)
-                .ToArray();
-            foreach (var key in stale) {
-                Remove(key);
+            lock (gate) {
+                var stale = entries.Values
+                    .Where(node => node.Value.state.PhrasePosition == phrasePosition
+                        && node.Value.state.PreEffectHash == preEffectHash
+                        && (!keepTakeHash.HasValue || node.Value.state.TakeHash != keepTakeHash.Value))
+                    .Select(node => node.Value.key)
+                    .ToArray();
+                foreach (var key in stale) {
+                    RemoveLocked(key);
+                }
             }
         }
     }
