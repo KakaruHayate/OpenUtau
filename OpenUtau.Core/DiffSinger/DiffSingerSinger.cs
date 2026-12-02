@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -6,6 +6,7 @@ using System.Text;
 using K4os.Hash.xxHash;
 using OpenUtau.Classic;
 using OpenUtau.Classic.Hifisampler;
+using OpenUtau.Core.Render;
 using OpenUtau.Core.Ustx;
 using OpenUtau.Core.Util;
 using Serilog;
@@ -39,6 +40,34 @@ namespace OpenUtau.Core.DiffSinger {
         public override bool SupportsAcousticInpaint => dsConfig?.use_inpaint == true;
         public override void ForgetCachedReference(int phrasePosition, ulong preEffectHash) {
             AcousticInpaintStates.RemoveOccurrence(phrasePosition, preEffectHash);
+            lock (audibleTakesLock) {
+                audibleTakes.Remove((phrasePosition, preEffectHash));
+            }
+            // The sidecars are keyed by structural identity, which is not derivable from
+            // the phrase alone, so they are found by the occurrence header they carry.
+            DiffSingerVarianceStateSidecar.DeleteOccurrence(phrasePosition, preEffectHash);
+        }
+
+        /// <summary>
+        /// The take whose audio is currently on disk for a phrase occurrence, i.e. what the
+        /// user last heard there. Marked whenever a render is served from (or commits) the
+        /// wav cache and read when a sidecar state must pick its reference take.
+        /// </summary>
+        readonly Dictionary<(int position, ulong preEffectHash), ulong> audibleTakes = new();
+        readonly object audibleTakesLock = new object();
+
+        public void MarkAudibleTake(RenderPhrase phrase) {
+            lock (audibleTakesLock) {
+                audibleTakes[(phrase.position, phrase.preEffectHash)] = phrase.hash;
+            }
+        }
+
+        public ulong? GetAudibleTake(int phrasePosition, ulong preEffectHash) {
+            lock (audibleTakesLock) {
+                return audibleTakes.TryGetValue((phrasePosition, preEffectHash), out var takeHash)
+                    ? takeHash
+                    : null;
+            }
         }
 
         Voicebank voicebank;

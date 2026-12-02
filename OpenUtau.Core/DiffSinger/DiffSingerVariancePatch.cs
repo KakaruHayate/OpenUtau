@@ -6,12 +6,19 @@ namespace OpenUtau.Core.DiffSinger {
     internal sealed class VariancePatchState {
         public readonly float[] pitch;
         public readonly float[]? speakerEmbed;
+        /// <summary>
+        /// True when the speaker embedding was reloaded from the float16 sidecar. A
+        /// comparison against a fresh float32 embedding then quantizes it the same way,
+        /// so the format's rounding cannot look like a speaker edit on every frame.
+        /// </summary>
+        public readonly bool SpeakerEmbedQuantized;
         public readonly VarianceResult result;
 
-        public VariancePatchState(float[] pitch, float[]? speakerEmbed, VarianceResult result) {
+        public VariancePatchState(float[] pitch, float[]? speakerEmbed, VarianceResult result, bool quantizedSpeakerEmbed = false) {
             this.pitch = pitch.ToArray();
             this.speakerEmbed = speakerEmbed?.ToArray();
             this.result = DiffSingerVariancePatch.CloneResult(result);
+            SpeakerEmbedQuantized = quantizedSpeakerEmbed;
         }
     }
 
@@ -68,6 +75,15 @@ namespace OpenUtau.Core.DiffSinger {
                 hash = (hash ^ (uint)phraseEnd) * 1099511628211UL;
                 return hash;
             }
+        }
+
+        /// <summary>Rounds to float16 precision, the sidecar's speaker embedding format.</summary>
+        internal static float[] QuantizeFloat16(IReadOnlyList<float> values) {
+            var result = new float[values.Count];
+            for (int i = 0; i < values.Count; i++) {
+                result[i] = (float)(Half)values[i];
+            }
+            return result;
         }
 
         internal static bool[] BuildChangedFrameMask(

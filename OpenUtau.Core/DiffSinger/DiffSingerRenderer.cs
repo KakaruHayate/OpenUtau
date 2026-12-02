@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -110,21 +110,9 @@ namespace OpenUtau.Core.DiffSinger {
                     }
                     var result = Layout(phrase);
 
-                    // calculate real depth
                     var singer = (DiffSingerSinger) phrase.singer;
-                    double depth;
-                    int steps = Preferences.Default.DiffSingerSteps;
-                    if (singer.dsConfig.useVariableDepth) {
-                        double maxDepth = singer.dsConfig.maxDepth;
-                        if (maxDepth < 0) {
-                            throw new InvalidDataException("Max depth is unset or is negative.");
-                        }
-                        depth = Math.Min(Preferences.Default.DiffSingerDepth, maxDepth);
-                    } else {
-                        depth = 1.0;
-                    }
-                    var wavName = $"ds-{phrase.hash:x16}-depth{depth:f2}-steps{steps}.wav";
-                    var wavPath = Path.Join(PathManager.Inst.CachePath, wavName);
+                    var (depth, steps) = RenderSamplingSettings(singer);
+                    var wavPath = WavCachePath(phrase, depth, steps);
                     phrase.AddCacheFile(wavPath);
                     string progressInfo = $"Track {trackNo + 1}: {this} depth={depth:f2} steps={steps} \"{string.Join(" ", phrase.phones.Select(p => p.phoneme))}\"";
                     if (File.Exists(wavPath)) {
@@ -142,14 +130,20 @@ namespace OpenUtau.Core.DiffSinger {
                         // untouched frames would silently come from the wrong take.
                         singer.AcousticInpaintStates.RemoveForPhrase(
                             phrase.position, phrase.preEffectHash, phrase.hash);
+                        // Remember which take the user hears there: the sidecar must hand a
+                        // later retake the state of this take, not of a take it replaced.
+                        singer.MarkAudibleTake(phrase);
                     }
                     if (result.samples == null) {
-                        result.samples = InvokeDiffsinger(phrase, depth, steps, cancellation, renderEvents, out var publishInpaintState);
+                        result.samples = InvokeDiffsinger(phrase, depth, steps, cancellation, renderEvents,
+                            out var publishInpaintState, out var publishVarianceState);
                         if (result.samples != null) {
                             Wave.WriteMono16Wav(wavPath, result.samples);
                             // The wav is the take the next render will compare edits
                             // against; a failed write must leave the previous reference.
                             publishInpaintState?.Invoke();
+                            publishVarianceState?.Invoke();
+                            singer.MarkAudibleTake(phrase);
                         }
                     }
                     if (result.samples != null) {
@@ -161,13 +155,38 @@ namespace OpenUtau.Core.DiffSinger {
             });
             return task;
         }
+
+        static (double depth, int steps) RenderSamplingSettings(DiffSingerSinger singer) {
+            int steps = Preferences.Default.DiffSingerSteps;
+            if (!singer.dsConfig.useVariableDepth) {
+                return (1.0, steps);
+            }
+            double maxDepth = singer.dsConfig.maxDepth;
+            if (maxDepth < 0) {
+                throw new InvalidDataException("Max depth is unset or is negative.");
+            }
+            return (Math.Min(Preferences.Default.DiffSingerDepth, maxDepth), steps);
+        }
+
+        /// <summary>The wav cache file of a phrase's take: the hash includes pitch and curves.</summary>
+        static string WavCachePath(RenderPhrase phrase, double depth, int steps) =>
+            Path.Join(PathManager.Inst.CachePath, $"ds-{phrase.hash:x16}-depth{depth:f2}-steps{steps}.wav");
+
+        static string WavCachePath(DiffSingerSinger singer, RenderPhrase phrase) {
+            var (depth, steps) = RenderSamplingSettings(singer);
+            return WavCachePath(phrase, depth, steps);
+        }
         /*result format: 
         result.samples: Rendered audio, float[]
         leadingMs、positionMs、estimatedLengthMs: timeaxis layout in Ms, double
          */
 
-        float[] InvokeDiffsinger(RenderPhrase phrase, double depth, int steps, CancellationTokenSource cancellation, RenderPhraseEvents? renderEvents, out Action? publishInpaintState) {
+        float[] InvokeDiffsinger(
+                RenderPhrase phrase, double depth, int steps,
+                CancellationTokenSource cancellation, RenderPhraseEvents? renderEvents,
+                out Action? publishInpaintState, out Action? publishVarianceState) {
             publishInpaintState = null;
+            publishVarianceState = null;
             var singer = phrase.singer as DiffSingerSinger;
             //Check if dsconfig.yaml is correct
             if(String.IsNullOrEmpty(singer.dsConfig.vocoder) ||
@@ -427,11 +446,21 @@ namespace OpenUtau.Core.DiffSinger {
                         "This singer has no variance predictor but its acoustic model requires one.");
                 }
                 VarianceResult varianceResult;
+                VarianceRetakeSnapshot? varianceSnapshot = null;
+                DsVariance? variancePredictor = null;
                 lock(singer.SessionLock){
                     if(cancellation.IsCancellationRequested) {
                         return null;
                     }
-                    varianceResult = singer.getVariancePredictor().Process(phrase);
+                    variancePredictor = singer.getVariancePredictor();
+                    // The state is saved only after the wav of this take is committed, so a
+                    // cancelled or failed render cannot become the next retake's reference.
+                    varianceResult = variancePredictor.Process(phrase, snapshot => varianceSnapshot = snapshot);
+                }
+                if (variancePredictor != null && varianceSnapshot.HasValue) {
+                    var predictor = variancePredictor;
+                    var snapshot = varianceSnapshot.Value;
+                    publishVarianceState = () => predictor.Commit(snapshot);
                 }
                 renderEvents?.ReportRealCurves(BuildRenderedRealCurves(phrase, varianceResult));
                 //TODO: let user edit variance curves
@@ -758,8 +787,15 @@ namespace OpenUtau.Core.DiffSinger {
             }
             using var dmlScope = Onnx.EnterDmlScope();
             // Use the reference inside SessionLock so a concurrent FreeMemory cannot dispose it first.
+            var variancePredictor = singer.getVariancePredictor()!;
             lock (singer.SessionLock) {
-                var result = singer.getVariancePredictor()!.Process(phrase);
+                VarianceRetakeSnapshot? snapshot = null;
+                var result = variancePredictor.Process(phrase, current => snapshot = current);
+                // Recomputing the real curves of a take whose wav is already on disk is
+                // also a chance to fill the disk layer: the audio it belongs to is there.
+                if (snapshot.HasValue && File.Exists(WavCachePath(singer, phrase))) {
+                    variancePredictor.Commit(snapshot.Value);
+                }
                 return BuildRenderedRealCurves(phrase, result);
             }
         }

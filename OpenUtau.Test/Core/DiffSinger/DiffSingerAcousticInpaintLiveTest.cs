@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 using OpenUtau.Core.DiffSinger;
 using OpenUtau.Core.Pipeline;
 using OpenUtau.Core.Render;
@@ -191,6 +193,118 @@ namespace OpenUtau.Core {
                 $"(max difference {maxDifference}).");
         }
 
+        /// <summary>
+        /// A render pass served from the wav cache must not call the variance model for
+        /// phrases whose take did not change; a pitch edit then refreshes that phrase again.
+        /// </summary>
+        [Fact]
+        public void LazyRealCurveRefreshSkipsTheVarianceModelOnAWavCacheHit() {
+            using var fixture = new Fixture();
+            var (project, track, part) = BuildPart(fixture.Singer, fixture.Renderer);
+            var pitch = AddCurve(project, part, UstxFormat.PITD, "pitch bend", -1200, 1200, 0);
+            part.renderPhrases.Clear();
+            part.renderPhrases.AddRange(RenderPhrase.FromPart(project, track, part));
+
+            var previousProject = DocManager.Inst.TakeProjectForTest(project);
+            var previousSink = DocManager.Inst.CommandSink;
+            var previousPost = DocManager.Inst.PostOnUIThread;
+            // A test host has no UI thread; the command sink already intercepts every
+            // notification, so running the post inline just replaces the dispatch.
+            DocManager.Inst.PostOnUIThread = action => action();
+            DocManager.Inst.CommandSink = command => {
+                switch (command) {
+                    case RealCurvesUpdatedNotification updated when updated.part is UVoicePart voicePart:
+                        RealCurveUpdater.Apply(project, voicePart, updated.updates);
+                        break;
+                    case RealCurveCoverageNotification coverage when coverage.part is UVoicePart coveragePart:
+                        RealCurveUpdater.TrimToCoverage(project, coveragePart, coverage.ranges);
+                        break;
+                }
+            };
+            try {
+                RealCurveCoverageStore.Clear();
+                RealCurveCoverageStore.ResetStatistics();
+                DsVariance.ResetProcessCallCount();
+                var engine = new RenderEngine(project);
+
+                {
+                    var firstCancellation = new CancellationTokenSource();
+                    engine.RenderTracks(TaskScheduler.Default, ref firstCancellation, new MixPlanner());
+                    firstCancellation.Dispose();
+                }
+                long firstPassCalls = DsVariance.ProcessCallCount;
+                long firstPassSkips = RealCurveCoverageStore.SkippedCount;
+                Assert.True(firstPassCalls > 0, "The first pass must predict the variance curves.");
+                Assert.Equal(0, firstPassSkips);
+
+                {
+                    var secondCancellation = new CancellationTokenSource();
+                    engine.RenderTracks(TaskScheduler.Default, ref secondCancellation, new MixPlanner());
+                    secondCancellation.Dispose();
+                }
+                Assert.Equal(firstPassCalls, DsVariance.ProcessCallCount);
+                Assert.True(RealCurveCoverageStore.SkippedCount > firstPassSkips,
+                    "A phrase served from the wav cache must skip the variance refresh.");
+
+                // A changed take must not stay skipped: the edited phrase refreshes again.
+                pitch.ys[pitch.ys.Count / 2] += 200;
+                part.renderPhrases.Clear();
+                part.renderPhrases.AddRange(RenderPhrase.FromPart(project, track, part));
+                {
+                    var thirdCancellation = new CancellationTokenSource();
+                    engine.RenderTracks(TaskScheduler.Default, ref thirdCancellation, new MixPlanner());
+                    thirdCancellation.Dispose();
+                }
+                Assert.True(DsVariance.ProcessCallCount > firstPassCalls,
+                    "A changed take must refresh its real curves.");
+            } finally {
+                // The coalesced waveform pump posts a little after the pass; let it retire
+                // before the command sink goes away.
+                Thread.Sleep(300);
+                DocManager.Inst.CommandSink = previousSink;
+                DocManager.Inst.PostOnUIThread = previousPost;
+                DocManager.Inst.TakeProjectForTest(previousProject);
+                RealCurveCoverageStore.Clear();
+                DsVariance.ResetProcessCallCount();
+            }
+        }
+
+        /// <summary>
+        /// The variance retake state of the heard take must survive a restart (model
+        /// sessions and in-memory caches gone, disk kept), so a later pitch edit still
+        /// patches instead of re-predicting the whole phrase.
+        /// </summary>
+        [Fact]
+        public void VarianceRetakeStateSurvivesARestart() {
+            using var fixture = new Fixture();
+            var (project, track, part) = BuildPart(fixture.Singer, fixture.Renderer);
+            var pitch = AddCurve(project, part, UstxFormat.PITD, "pitch bend", -1200, 1200, 0);
+
+            var phrase1 = BuildPhrase(project, track, part, 1);
+            var tenc1 = fixture.RenderWithRealCurves(phrase1).Single(curve => curve.abbr == UstxFormat.TENC);
+            var sidecarDirectory = Path.Combine(
+                PathManager.Inst.CachePath, DiffSingerVarianceStateSidecar.DirectoryName);
+            Assert.NotEmpty(Directory.GetFiles(sidecarDirectory, "*.bin"));
+
+            // Restart: every model session and in-process cache is dropped, the disk stays.
+            fixture.DsSinger.FreeMemory();
+
+            pitch.ys[pitch.ys.Count / 2] += 200;
+            var phrase2 = BuildPhrase(project, track, part, 2);
+            var tenc2 = fixture.RenderWithRealCurves(phrase2).Single(curve => curve.abbr == UstxFormat.TENC);
+
+            Assert.Equal(tenc1.values.Length, tenc2.values.Length);
+            int changed = 0;
+            for (int i = 0; i < tenc1.values.Length; i++) {
+                if (Math.Abs(tenc1.values[i] - tenc2.values[i]) > 1e-4f) {
+                    changed++;
+                }
+            }
+            Assert.True(changed > 0, "The pitch edit should change tension near the edit.");
+            Assert.True(changed < tenc1.values.Length / 4,
+                $"TENC changed on {changed}/{tenc1.values.Length} frames; the sidecar state was not reused.");
+        }
+
         static bool[] CompareMask(AcousticInpaintState previous, AcousticInpaintState current) {
             // The mask the renderer used, rebuilt from the two condition snapshots.
             bool[] mask = DiffSingerAcousticInpaint.Expand(
@@ -351,6 +465,13 @@ namespace OpenUtau.Core {
                     foreach (var file in Directory.EnumerateFiles(
                         PathManager.Inst.CachePath, "ds-*.wav", SearchOption.TopDirectoryOnly)) {
                         File.Delete(file);
+                    }
+                    // Retake state sidecars belong to those wavs; a stale one from an
+                    // earlier run must not be mistaken for the take this test heard.
+                    var sidecarDirectory = Path.Combine(
+                        PathManager.Inst.CachePath, DiffSingerVarianceStateSidecar.DirectoryName);
+                    if (Directory.Exists(sidecarDirectory)) {
+                        Directory.Delete(sidecarDirectory, recursive: true);
                     }
 
                     SingerManager.Inst.SearchAllSingers();
