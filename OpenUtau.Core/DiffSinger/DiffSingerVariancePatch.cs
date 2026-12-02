@@ -13,12 +13,23 @@ namespace OpenUtau.Core.DiffSinger {
         /// </summary>
         public readonly bool SpeakerEmbedQuantized;
         public readonly VarianceResult result;
+        /// <summary>The take whose audio backs this state, i.e. <see cref="RenderPhrase.hash"/>; 0 when unknown.</summary>
+        public readonly ulong TakeHash;
+        /// <summary>The phrase occurrence this state belongs to.</summary>
+        public readonly int PhrasePosition;
+        public readonly ulong PreEffectHash;
 
-        public VariancePatchState(float[] pitch, float[]? speakerEmbed, VarianceResult result, bool quantizedSpeakerEmbed = false) {
+        public VariancePatchState(
+                float[] pitch, float[]? speakerEmbed, VarianceResult result,
+                bool quantizedSpeakerEmbed = false,
+                ulong takeHash = 0, int phrasePosition = 0, ulong preEffectHash = 0) {
             this.pitch = pitch.ToArray();
             this.speakerEmbed = speakerEmbed?.ToArray();
             this.result = DiffSingerVariancePatch.CloneResult(result);
             SpeakerEmbedQuantized = quantizedSpeakerEmbed;
+            TakeHash = takeHash;
+            PhrasePosition = phrasePosition;
+            PreEffectHash = preEffectHash;
         }
     }
 
@@ -64,6 +75,30 @@ namespace OpenUtau.Core.DiffSinger {
             var oldest = recency.Last!;
             recency.RemoveLast();
             entries.Remove(oldest.Value.key);
+        }
+
+        internal void Remove(ulong key) {
+            if (entries.TryGetValue(key, out var node)) {
+                entries.Remove(key);
+                recency.Remove(node);
+            }
+        }
+
+        /// <summary>
+        /// Drops the states of one phrase occurrence. With <paramref name="keepTakeHash"/>
+        /// the states of that take are kept; null drops every take of the occurrence.
+        /// Keys contain sampling settings, so an occurrence can own several states.
+        /// </summary>
+        internal void RemoveForOccurrence(int phrasePosition, ulong preEffectHash, ulong? keepTakeHash) {
+            var stale = entries.Values
+                .Where(node => node.Value.state.PhrasePosition == phrasePosition
+                    && node.Value.state.PreEffectHash == preEffectHash
+                    && (!keepTakeHash.HasValue || node.Value.state.TakeHash != keepTakeHash.Value))
+                .Select(node => node.Value.key)
+                .ToArray();
+            foreach (var key in stale) {
+                Remove(key);
+            }
         }
     }
 

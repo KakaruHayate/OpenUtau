@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
@@ -131,6 +131,12 @@ namespace OpenUtau.Core.Render {
         }
 
         Task<RenderResult> Render(RenderPhrase phrase, Progress progress, int trackNo, CancellationTokenSource cancellation, bool isPreRender = false, RenderPhraseEvents? renderEvents = null);
+        /// <summary>
+        /// Called after the render pass accepted the phrase's audio (registered it for the
+        /// mix). Renderers that keep per-take state use this to make that take the audible
+        /// one, so a cancelled pass cannot leave references to audio it never registered.
+        /// </summary>
+        void OnTakeRegistered(RenderPhrase phrase) { }
         RenderPitchResult LoadRenderedPitch(RenderPhrase phrase);
         RenderPitchResult LoadRenderedPitch(RenderPhrase phrase, HashSet<int> selectedNotePositions) { return LoadRenderedPitch(phrase); }
         List<RenderRealCurveResult> LoadRenderedRealCurves(RenderPhrase phrase) { return new List<RenderRealCurveResult>(0);}

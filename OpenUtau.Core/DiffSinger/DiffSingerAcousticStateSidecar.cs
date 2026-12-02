@@ -47,14 +47,16 @@ namespace OpenUtau.Core.DiffSinger {
             Path.Combine(RootDirectory, $"{structuralKey:x16}.bin");
 
         /// <summary>
-        /// Loads the state of the take the user last heard, or the most recently written
-        /// take when the preferred one is gone. Returns false for a missing, corrupt,
-        /// mismatched or older-format file; such a file is discarded.
+        /// Loads the state of the take the user last heard. Without a marker (a fresh
+        /// process) the newest take whose own wav is on disk stands in; no other take may be
+        /// used, or the kept frames would come from audio the user has not heard. Returns
+        /// false for a missing, corrupt, mismatched or older-format file; such a file is
+        /// discarded.
         /// </summary>
         public static bool TryLoad(
                 ulong structuralKey, ulong acousticHash,
                 int totalFrames, int bins, float frameMs, IReadOnlyList<AcousticCondition> currentConditions,
-                ulong? preferredTakeHash, out AcousticInpaintState state) {
+                ulong? preferredTakeHash, Func<ulong, bool>? takeHasAudio, out AcousticInpaintState state) {
             state = null!;
             if (!Preferences.Default.DiffSingerRetakeStateCache) {
                 return false;
@@ -68,14 +70,15 @@ namespace OpenUtau.Core.DiffSinger {
                     var manifest = ReadManifest(path, structuralKey, acousticHash, totalFrames, bins, frameMs, currentConditions);
                     // Reusing the state of a take that is not the one on disk would mix the
                     // wrong audio into the kept frames, so a known audible take must match
-                    // exactly; only without one (no render pass marked it yet) does the
-                    // newest entry stand in as the reference for the next edit.
+                    // exactly.
                     var entry = preferredTakeHash.HasValue
                         ? manifest.Entries
                             .Where(candidate => candidate.TakeHash == preferredTakeHash.Value)
                             .OrderByDescending(candidate => candidate.LastUsed)
                             .FirstOrDefault()
-                        : manifest.Entries.OrderByDescending(candidate => candidate.LastUsed).First();
+                        : manifest.Entries
+                            .OrderByDescending(candidate => candidate.LastUsed)
+                            .FirstOrDefault(candidate => takeHasAudio == null || takeHasAudio(candidate.TakeHash));
                     if (entry == null) {
                         return false;
                     }
@@ -109,9 +112,14 @@ namespace OpenUtau.Core.DiffSinger {
                         }
                     }
                     entries.RemoveAll(entry => entry.TakeHash == takeHash);
+                    // Wall clock alone can collide between two quick saves; keep the
+                    // manifest's newest-first order strict by bumping past the newest entry.
+                    long lastUsed = entries.Count == 0
+                        ? DateTime.UtcNow.Ticks
+                        : Math.Max(DateTime.UtcNow.Ticks, entries.Max(entry => entry.LastUsed) + 1);
                     entries.Add(new ManifestEntry {
                         TakeHash = takeHash,
-                        LastUsed = DateTime.UtcNow.Ticks,
+                        LastUsed = lastUsed,
                         State = state,
                     });
                     entries = entries
@@ -321,10 +329,12 @@ namespace OpenUtau.Core.DiffSinger {
                 }
                 var files = new DirectoryInfo(RootDirectory)
                     .EnumerateFiles("*.bin")
-                    .OrderByDescending(file => file.LastWriteTimeUtc)
+                    .OrderBy(file => file.LastWriteTimeUtc)
                     .ToList();
                 var cutoff = DateTime.UtcNow - MaxAge;
                 long total = files.Sum(file => file.Length);
+                // Oldest first: the size cap must keep the newest manifests (the live
+                // references) and free the space from the stale ones.
                 foreach (var file in files) {
                     if (file.LastWriteTimeUtc < cutoff || total > MaxTotalBytes) {
                         total -= file.Length;

@@ -47,6 +47,29 @@ namespace OpenUtau.Core.DiffSinger {
             // the phrase alone, so they are found by the occurrence header they carry.
             DiffSingerVarianceStateSidecar.DeleteOccurrence(phrasePosition, preEffectHash);
             DiffSingerAcousticStateSidecar.DeleteOccurrence(phrasePosition, preEffectHash);
+            // The variance predictor also keeps the take in memory; clearing the audio must
+            // drop that reference too, or the next render republishes the cleared curves.
+            var predictor = variancePredictor;
+            if (predictor != null) {
+                lock (SessionLock) {
+                    predictor.RemoveForOccurrence(phrasePosition, preEffectHash);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Drops the in-memory variance references of one occurrence that belong to a take
+        /// other than the audible one. Called when a wav cache hit shows which take is on
+        /// disk: a reference kept from an earlier take must not patch the next edit.
+        /// </summary>
+        public void ForgetStaleVarianceReference(int phrasePosition, ulong preEffectHash, ulong audibleTakeHash) {
+            var predictor = variancePredictor;
+            if (predictor == null) {
+                return;
+            }
+            lock (SessionLock) {
+                predictor.RemoveStaleForOccurrence(phrasePosition, preEffectHash, audibleTakeHash);
+            }
         }
 
         /// <summary>

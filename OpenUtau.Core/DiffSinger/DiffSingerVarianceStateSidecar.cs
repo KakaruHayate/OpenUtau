@@ -19,13 +19,18 @@ namespace OpenUtau.Core.DiffSinger {
         /// <summary>Occurrence identity, stored in the manifest so deleting the wav can delete the state.</summary>
         public readonly int PhrasePosition;
         public readonly ulong PreEffectHash;
+        /// <summary>When false the state is only published in memory (local retaking is off).</summary>
+        public readonly bool PersistToDisk;
 
-        public VarianceRetakeSnapshot(ulong key, ulong takeHash, VariancePatchState state, int phrasePosition, ulong preEffectHash) {
+        public VarianceRetakeSnapshot(
+                ulong key, ulong takeHash, VariancePatchState state,
+                int phrasePosition, ulong preEffectHash, bool persistToDisk = false) {
             Key = key;
             TakeHash = takeHash;
             State = state;
             PhrasePosition = phrasePosition;
             PreEffectHash = preEffectHash;
+            PersistToDisk = persistToDisk;
         }
     }
 
@@ -70,12 +75,13 @@ namespace OpenUtau.Core.DiffSinger {
 
         /// <summary>
         /// Loads the state of <paramref name="preferredTakeHash"/> when the manifest has it
-        /// (the take the user last heard), otherwise the most recently written take. Returns
-        /// false for a missing, corrupt, mismatched or older-format file; such a file is
-        /// discarded so the next save starts clean.
+        /// (the take the user last heard), or the newest take whose own wav is on disk when
+        /// no marker exists yet. Returns false for a missing, corrupt, mismatched or
+        /// older-format file; such a file is discarded so the next save starts clean.
         /// </summary>
         public static bool TryLoad(
                 ulong structuralKey, ulong modelHash, int expectedTotalFrames, ulong? preferredTakeHash,
+                Func<ulong, bool>? takeHasAudio,
                 out ulong takeHash, out VariancePatchState state) {
             takeHash = 0;
             state = null!;
@@ -89,14 +95,18 @@ namespace OpenUtau.Core.DiffSinger {
                 }
                 try {
                     var manifest = ReadManifest(path, modelHash, expectedTotalFrames);
-                    // The reference must be the take the user heard; only when no render has
-                    // marked one yet does the newest entry stand in for it.
+                    // The reference must be the take the user heard. With no marker (a fresh
+                    // process before its first render pass) only a take whose own wav is on
+                    // disk can be the audible one; picking any other would patch against a
+                    // take the user has not heard.
                     var entry = preferredTakeHash.HasValue
                         ? manifest.Entries
                             .Where(candidate => candidate.TakeHash == preferredTakeHash.Value)
                             .OrderByDescending(candidate => candidate.LastUsed)
                             .FirstOrDefault()
-                        : manifest.Entries.OrderByDescending(candidate => candidate.LastUsed).FirstOrDefault();
+                        : manifest.Entries
+                            .OrderByDescending(candidate => candidate.LastUsed)
+                            .FirstOrDefault(candidate => takeHasAudio == null || takeHasAudio(candidate.TakeHash));
                     if (entry == null) {
                         return false;
                     }
@@ -134,9 +144,14 @@ namespace OpenUtau.Core.DiffSinger {
                         }
                     }
                     entries.RemoveAll(entry => entry.TakeHash == snapshot.TakeHash);
+                    // Wall clock alone can collide between two quick saves; keep the
+                    // manifest's newest-first order strict by bumping past the newest entry.
+                    long lastUsed = entries.Count == 0
+                        ? DateTime.UtcNow.Ticks
+                        : Math.Max(DateTime.UtcNow.Ticks, entries.Max(entry => entry.LastUsed) + 1);
                     entries.Add(new ManifestEntry {
                         TakeHash = snapshot.TakeHash,
-                        LastUsed = DateTime.UtcNow.Ticks,
+                        LastUsed = lastUsed,
                         State = snapshot.State,
                     });
                     entries = entries
@@ -219,7 +234,7 @@ namespace OpenUtau.Core.DiffSinger {
         static Manifest ReadManifest(string path, ulong modelHash, int expectedTotalFrames) {
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
             using var reader = new BinaryReader(stream, Encoding.UTF8, leaveOpen: false);
-            ReadHeader(reader, out ulong storedModelHash, out _, out _);
+            ReadHeader(reader, out ulong storedModelHash, out int storedPosition, out ulong storedPreEffectHash);
             if (storedModelHash != modelHash) {
                 throw new InvalidDataException("Sidecar belongs to another variance model.");
             }
@@ -269,7 +284,9 @@ namespace OpenUtau.Core.DiffSinger {
                 result.breathiness = ReadChannel(reader, channelBits, 1, totalFrames);
                 result.voicing = ReadChannel(reader, channelBits, 2, totalFrames);
                 result.tension = ReadChannel(reader, channelBits, 3, totalFrames);
-                entry.State = new VariancePatchState(pitch, speakerEmbed, result, quantizedSpeakerEmbed: speakerLength >= 0);
+                entry.State = new VariancePatchState(
+                    pitch, speakerEmbed, result, quantizedSpeakerEmbed: speakerLength >= 0,
+                    takeHash: entry.TakeHash, phrasePosition: storedPosition, preEffectHash: storedPreEffectHash);
                 manifest.Entries.Add(entry);
             }
             return manifest;
@@ -381,13 +398,12 @@ namespace OpenUtau.Core.DiffSinger {
                 }
                 var files = new DirectoryInfo(RootDirectory)
                     .EnumerateFiles("*.bin")
-                    .OrderByDescending(file => file.LastWriteTimeUtc)
+                    .OrderBy(file => file.LastWriteTimeUtc)
                     .ToList();
                 var cutoff = DateTime.UtcNow - MaxAge;
-                long total = 0;
-                foreach (var file in files) {
-                    total += file.Length;
-                }
+                long total = files.Sum(file => file.Length);
+                // Oldest first: the size cap must keep the newest manifests (the live
+                // references) and free the space from the stale ones.
                 foreach (var file in files) {
                     if (file.LastWriteTimeUtc < cutoff || total > MaxTotalBytes) {
                         total -= file.Length;

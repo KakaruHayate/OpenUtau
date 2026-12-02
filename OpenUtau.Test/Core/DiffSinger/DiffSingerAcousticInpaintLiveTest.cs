@@ -38,13 +38,20 @@ namespace OpenUtau.Core {
             using var fixture = new Fixture();
             Preferences.Default.DiffSingerLocalRetakeLevel = (int)DiffSingerLocalRetake.Off;
             var (project, track, part) = BuildPart(fixture.Singer, fixture.Renderer);
+            if (!fixture.DsSinger.dsConfig.useSpeedEmbed) {
+                Assert.Skip("The velocity edit needs a voicebank with useSpeedEmbed.");
+            }
             var velocity = AddCurve(project, part, DiffSingerUtils.VELC, "velocity (curve)", 0, 200, 100);
 
-            var samples1 = fixture.Render(BuildPhrase(project, track, part, 1));
+            var phrase1 = BuildPhrase(project, track, part, 1);
+            fixture.PrepareFirstTake(phrase1);
+            var samples1 = fixture.Render(phrase1);
             Assert.Empty(fixture.DsSinger.AcousticInpaintStates.Snapshot());
 
             velocity.ys[velocity.ys.Count / 2] = 160;
-            var samples2 = fixture.Render(BuildPhrase(project, track, part, 2));
+            var phrase2 = BuildPhrase(project, track, part, 2);
+            fixture.PrepareTake(phrase2);
+            var samples2 = fixture.Render(phrase2);
 
             Assert.Empty(fixture.DsSinger.AcousticInpaintStates.Snapshot());
             Assert.Equal(samples1.Length, samples2.Length);
@@ -60,14 +67,19 @@ namespace OpenUtau.Core {
         public void VelocityEditKeepsTheWholeRestOfTheAudio() {
             using var fixture = new Fixture();
             var (project, track, part) = BuildPart(fixture.Singer, fixture.Renderer);
+            if (!fixture.DsSinger.dsConfig.useSpeedEmbed) {
+                Assert.Skip("The velocity edit needs a voicebank with useSpeedEmbed.");
+            }
             var velocity = AddCurve(project, part, DiffSingerUtils.VELC, "velocity (curve)", 0, 200, 100);
 
             var phrase1 = BuildPhrase(project, track, part, 1);
+            fixture.PrepareFirstTake(phrase1);
             var samples1 = fixture.Render(phrase1);
             var state1 = fixture.TakeState();
 
             velocity.ys[velocity.ys.Count / 2] = 160;
             var phrase2 = BuildPhrase(project, track, part, 2);
+            fixture.PrepareTake(phrase2);
             Assert.NotEqual(phrase1.hash, phrase2.hash);
             var samples2 = fixture.Render(phrase2);
             var state2 = fixture.TakeState();
@@ -90,11 +102,13 @@ namespace OpenUtau.Core {
             var pitch = AddCurve(project, part, UstxFormat.PITD, "pitch bend", -1200, 1200, 0);
 
             var phrase1 = BuildPhrase(project, track, part, 1);
+            fixture.PrepareFirstTake(phrase1);
             var samples1 = fixture.Render(phrase1);
             var state1 = fixture.TakeState();
 
             pitch.ys[pitch.ys.Count / 2] += 200;
             var phrase2 = BuildPhrase(project, track, part, 2);
+            fixture.PrepareTake(phrase2);
             Assert.NotEqual(phrase1.hash, phrase2.hash);
             var samples2 = fixture.Render(phrase2);
             var state2 = fixture.TakeState();
@@ -122,14 +136,19 @@ namespace OpenUtau.Core {
         [Fact]
         public void PitchEditKeepsVarianceRealCurvesOutsideTheEditedFrames() {
             using var fixture = new Fixture();
+            if (!fixture.PredictsTension) {
+                Assert.Skip("The real-curve check needs a voicebank that predicts tension.");
+            }
             var (project, track, part) = BuildPart(fixture.Singer, fixture.Renderer);
             var pitch = AddCurve(project, part, UstxFormat.PITD, "pitch bend", -1200, 1200, 0);
 
             var phrase1 = BuildPhrase(project, track, part, 1);
+            fixture.PrepareFirstTake(phrase1);
             var tenc1 = fixture.RenderWithRealCurves(phrase1).Single(curve => curve.abbr == UstxFormat.TENC);
 
             pitch.ys[pitch.ys.Count / 2] += 200;
             var phrase2 = BuildPhrase(project, track, part, 2);
+            fixture.PrepareTake(phrase2);
             var tenc2 = fixture.RenderWithRealCurves(phrase2).Single(curve => curve.abbr == UstxFormat.TENC);
 
             Assert.Equal(tenc1.values.Length, tenc2.values.Length);
@@ -153,10 +172,14 @@ namespace OpenUtau.Core {
         public void ReferenceFollowsTheTakeHeardWhileRetakesAreOff() {
             using var fixture = new Fixture();
             var (project, track, part) = BuildPart(fixture.Singer, fixture.Renderer);
+            if (!fixture.DsSinger.dsConfig.useSpeedEmbed) {
+                Assert.Skip("The velocity edit needs a voicebank with useSpeedEmbed.");
+            }
             var velocity = AddCurve(project, part, DiffSingerUtils.VELC, "velocity (curve)", 0, 200, 100);
 
             // Retakes on: this render is the first reference.
             var phrase1 = BuildPhrase(project, track, part, 1);
+            fixture.PrepareFirstTake(phrase1);
             fixture.Render(phrase1);
             var state1 = fixture.TakeState();
             float[] mel1 = state1.Mel.ToArray();
@@ -165,6 +188,7 @@ namespace OpenUtau.Core {
             Preferences.Default.DiffSingerLocalRetakeLevel = (int)DiffSingerLocalRetake.Off;
             velocity.ys[velocity.ys.Count / 3] = 150;
             var phrase2 = BuildPhrase(project, track, part, 2);
+            fixture.PrepareTake(phrase2);
             fixture.Render(phrase2);
             var state2 = fixture.TakeState();
             Assert.NotSame(state1, state2);
@@ -176,6 +200,7 @@ namespace OpenUtau.Core {
             Preferences.Default.DiffSingerLocalRetakeLevel = (int)DiffSingerLocalRetake.VarianceAndAcoustic;
             velocity.ys[velocity.ys.Count * 3 / 4] = 170;
             var phrase3 = BuildPhrase(project, track, part, 3);
+            fixture.PrepareTake(phrase3);
             fixture.Render(phrase3);
             var state3 = fixture.TakeState();
             Assert.Equal(phrase3.hash, state3.PhraseHash);
@@ -204,6 +229,9 @@ namespace OpenUtau.Core {
             var pitch = AddCurve(project, part, UstxFormat.PITD, "pitch bend", -1200, 1200, 0);
             part.renderPhrases.Clear();
             part.renderPhrases.AddRange(RenderPhrase.FromPart(project, track, part));
+            foreach (var phrase in part.renderPhrases) {
+                fixture.PrepareFirstTake(phrase);
+            }
 
             var previousProject = DocManager.Inst.TakeProjectForTest(project);
             var previousSink = DocManager.Inst.CommandSink;
@@ -250,6 +278,9 @@ namespace OpenUtau.Core {
                 pitch.ys[pitch.ys.Count / 2] += 200;
                 part.renderPhrases.Clear();
                 part.renderPhrases.AddRange(RenderPhrase.FromPart(project, track, part));
+                foreach (var phrase in part.renderPhrases) {
+                    fixture.PrepareTake(phrase);
+                }
                 {
                     var thirdCancellation = new CancellationTokenSource();
                     engine.RenderTracks(TaskScheduler.Default, ref thirdCancellation, new MixPlanner());
@@ -277,10 +308,14 @@ namespace OpenUtau.Core {
         [Fact]
         public void VarianceRetakeStateSurvivesARestart() {
             using var fixture = new Fixture();
+            if (!fixture.PredictsTension) {
+                Assert.Skip("The real-curve check needs a voicebank that predicts tension.");
+            }
             var (project, track, part) = BuildPart(fixture.Singer, fixture.Renderer);
             var pitch = AddCurve(project, part, UstxFormat.PITD, "pitch bend", -1200, 1200, 0);
 
             var phrase1 = BuildPhrase(project, track, part, 1);
+            fixture.PrepareFirstTake(phrase1);
             var tenc1 = fixture.RenderWithRealCurves(phrase1).Single(curve => curve.abbr == UstxFormat.TENC);
             var sidecarDirectory = Path.Combine(
                 PathManager.Inst.CachePath, DiffSingerVarianceStateSidecar.DirectoryName);
@@ -291,6 +326,7 @@ namespace OpenUtau.Core {
 
             pitch.ys[pitch.ys.Count / 2] += 200;
             var phrase2 = BuildPhrase(project, track, part, 2);
+            fixture.PrepareTake(phrase2);
             var tenc2 = fixture.RenderWithRealCurves(phrase2).Single(curve => curve.abbr == UstxFormat.TENC);
 
             Assert.Equal(tenc1.values.Length, tenc2.values.Length);
@@ -317,6 +353,7 @@ namespace OpenUtau.Core {
             var pitch = AddCurve(project, part, UstxFormat.PITD, "pitch bend", -1200, 1200, 0);
 
             var phrase1 = BuildPhrase(project, track, part, 1);
+            fixture.PrepareFirstTake(phrase1);
             fixture.Render(phrase1);
             var state1 = fixture.TakeState();
             float[] mel1 = state1.Mel.ToArray();
@@ -328,6 +365,7 @@ namespace OpenUtau.Core {
 
             pitch.ys[pitch.ys.Count / 2] += 200;
             var phrase2 = BuildPhrase(project, track, part, 2);
+            fixture.PrepareTake(phrase2);
             fixture.Render(phrase2);
             var state2 = fixture.TakeState();
 
@@ -466,18 +504,23 @@ namespace OpenUtau.Core {
 
         /// <summary>
         /// Finds, loads and restores an inpainting voicebank from the environment.
-        /// The fixture uses a phoneme from that voicebank's acoustic inventory.
+        /// The fixture uses a phoneme from that voicebank's acoustic inventory. Tests that
+        /// edit the velocity curve require <c>useSpeedEmbed</c>; the real-curve tests require
+        /// the variance channel they check and skip otherwise.
         /// </summary>
         sealed class Fixture : IDisposable {
             readonly string? previousSingerPath;
             readonly int? previousLevel;
             readonly bool previousCache;
+            readonly bool previousStateCache;
             readonly int previousSteps;
             readonly DiffSingerSinger dsSinger;
             bool searchRan;
 
             public DiffSingerSinger DsSinger => dsSinger;
             public USinger Singer => dsSinger;
+            /// <summary>The TENC real curve only exists when the variance predictor produces tension.</summary>
+            public bool PredictsTension => dsSinger.getVariancePredictor()?.PredictsTension ?? false;
             public DiffSingerRenderer Renderer { get; } = new DiffSingerRenderer();
             /// <summary>Output samples per mel frame: the renderer resamples every vocoder to 44.1 kHz.</summary>
             public double SamplesPerFrame { get; }
@@ -490,34 +533,18 @@ namespace OpenUtau.Core {
                 previousSingerPath = Preferences.Default.AdditionalSingerPath;
                 previousLevel = Preferences.Default.DiffSingerLocalRetakeLevel;
                 previousCache = Preferences.Default.DiffSingerTensorCache;
+                previousStateCache = Preferences.Default.DiffSingerRetakeStateCache;
                 previousSteps = Preferences.Default.DiffSingerSteps;
 
                 try {
                     Preferences.Default.AdditionalSingerPath = root!;
                     Preferences.Default.DiffSingerLocalRetakeLevel = (int)DiffSingerLocalRetake.VarianceAndAcoustic;
                     Preferences.Default.DiffSingerTensorCache = false;
+                    Preferences.Default.DiffSingerRetakeStateCache = true;
                     Preferences.Default.DiffSingerSteps = 5;
                     // VoicebankLoader opens character.txt with shift_jis; the app registers
                     // this provider in Program.cs, a test host has to do it itself.
                     System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
-
-                    // A wav cached by an earlier run would skip the acoustic stage (and its
-                    // state) entirely, so start from a clean DiffSinger render cache.
-                    foreach (var file in Directory.EnumerateFiles(
-                        PathManager.Inst.CachePath, "ds-*.wav", SearchOption.TopDirectoryOnly)) {
-                        File.Delete(file);
-                    }
-                    // Retake state sidecars belong to those wavs; a stale one from an
-                    // earlier run must not be mistaken for the take this test heard.
-                    foreach (var directoryName in new[] {
-                        DiffSingerVarianceStateSidecar.DirectoryName,
-                        DiffSingerAcousticStateSidecar.DirectoryName,
-                    }) {
-                        var directory = Path.Combine(PathManager.Inst.CachePath, directoryName);
-                        if (Directory.Exists(directory)) {
-                            Directory.Delete(directory, recursive: true);
-                        }
-                    }
 
                     SingerManager.Inst.SearchAllSingers();
                     searchRan = true;
@@ -581,6 +608,28 @@ namespace OpenUtau.Core {
                 return states[0];
             }
 
+            /// <summary>
+            /// Makes the take start from scratch: its wav is removed (a cached wav would skip
+            /// the render and its state) and the occurrence's retake state is forgotten. Only
+            /// this take's files are touched, never the developer's whole render cache.
+            /// </summary>
+            public void PrepareFirstTake(RenderPhrase phrase) {
+                DeleteWav(phrase.hash);
+                dsSinger.ForgetCachedReference(phrase.position, phrase.preEffectHash);
+            }
+
+            /// <summary>Removes an edited take's cached wav so the edit really renders again.</summary>
+            public void PrepareTake(RenderPhrase phrase) {
+                DeleteWav(phrase.hash);
+            }
+
+            void DeleteWav(ulong takeHash) {
+                foreach (var file in Directory.EnumerateFiles(
+                    PathManager.Inst.CachePath, $"ds-{takeHash:x16}-*.wav", SearchOption.TopDirectoryOnly)) {
+                    File.Delete(file);
+                }
+            }
+
             public void Dispose() {
                 RestorePreferences();
             }
@@ -589,6 +638,7 @@ namespace OpenUtau.Core {
                 Preferences.Default.AdditionalSingerPath = previousSingerPath;
                 Preferences.Default.DiffSingerLocalRetakeLevel = previousLevel;
                 Preferences.Default.DiffSingerTensorCache = previousCache;
+                Preferences.Default.DiffSingerRetakeStateCache = previousStateCache;
                 Preferences.Default.DiffSingerSteps = previousSteps;
                 if (!searchRan) {
                     return;

@@ -112,6 +112,15 @@ namespace OpenUtau.Core.Render {
             var merged = RealCurveUpdater.MergeRanges(ranges);
             lock (gate) {
                 var entries = parts.GetOrCreateValue(part);
+                // One phrase slot shows one take. An edit changes preEffectHash and would
+                // otherwise leave the earlier take's entry behind, so an undo back to that
+                // take could claim its old curves are still on screen.
+                var siblings = entries.Keys
+                    .Where(key => key.Position == phrase.position && key.End == phrase.end)
+                    .ToArray();
+                foreach (var key in siblings) {
+                    entries.Remove(key);
+                }
                 entries[new OccurrenceKey(phrase)] = new Entry {
                     TakeHash = phrase.hash,
                     Ranges = merged.ToArray(),

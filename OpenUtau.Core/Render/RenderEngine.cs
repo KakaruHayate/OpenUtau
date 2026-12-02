@@ -385,6 +385,9 @@ namespace OpenUtau.Core.Render {
                         break;
                     }
                     planner.RegisterPcm(request.part, phrase.hash, tuple.offsetMs, tuple.estimatedLengthMs, 1, task.Result.samples);
+                    // The take is part of the pass now: renderers may make it their audible
+                    // reference (sidecar state, retake comparisons).
+                    phrase.renderer.OnTakeRegistered(phrase);
                 } else {
                     string xsyKey = $"{phrase.hash:x16}|" +
                         string.Join(",", phrase.phones.Select(p => $"{p.oto2?.Set}:{p.oto2?.Alias}"));
@@ -429,6 +432,7 @@ namespace OpenUtau.Core.Render {
                         XsyBlendCache[xsyKey] = blended;
                     }
                     planner.RegisterPcm(request.part, phrase.hash, tuple.offsetMs, tuple.estimatedLengthMs, 1, blended);
+                    phrase.renderer.OnTakeRegistered(phrase);
                 }
                 // Progressive waveform: coalesced to a ~10 Hz repaint rate.
                 WaveformRefresh.Request();

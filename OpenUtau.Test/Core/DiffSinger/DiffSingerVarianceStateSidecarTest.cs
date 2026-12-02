@@ -42,7 +42,7 @@ namespace OpenUtau.Core {
             DiffSingerVarianceStateSidecar.Save(50, ModelHash, Snapshot(50, takeHash: 900, state));
 
             Assert.True(DiffSingerVarianceStateSidecar.TryLoad(
-                50, ModelHash, 8, preferredTakeHash: 900, out ulong takeHash, out var loaded));
+                50, ModelHash, 8, preferredTakeHash: 900, takeHasAudio: null, out ulong takeHash, out var loaded));
 
             Assert.Equal(900UL, takeHash);
             Assert.Equal(state.pitch, loaded.pitch);
@@ -63,11 +63,11 @@ namespace OpenUtau.Core {
             DiffSingerVarianceStateSidecar.Save(51, ModelHash, Snapshot(51, 1, MakeState(seed: 1, totalFrames: 6)));
             DiffSingerVarianceStateSidecar.Save(51, ModelHash, Snapshot(51, 2, MakeState(seed: 2, totalFrames: 6)));
 
-            Assert.True(DiffSingerVarianceStateSidecar.TryLoad(51, ModelHash, 6, preferredTakeHash: 1, out ulong takeHash, out var heard));
+            Assert.True(DiffSingerVarianceStateSidecar.TryLoad(51, ModelHash, 6, preferredTakeHash: 1, takeHasAudio: null, out ulong takeHash, out var heard));
             Assert.Equal(1UL, takeHash);
             Assert.Equal(MakeState(seed: 1, totalFrames: 6).pitch, heard.pitch);
 
-            Assert.True(DiffSingerVarianceStateSidecar.TryLoad(51, ModelHash, 6, preferredTakeHash: null, out takeHash, out var newest));
+            Assert.True(DiffSingerVarianceStateSidecar.TryLoad(51, ModelHash, 6, preferredTakeHash: null, takeHasAudio: null, out takeHash, out var newest));
             Assert.Equal(2UL, takeHash);
             Assert.Equal(MakeState(seed: 2, totalFrames: 6).pitch, newest.pitch);
         }
@@ -78,8 +78,8 @@ namespace OpenUtau.Core {
 
             // A retake may only patch against a take it can name; falling back to an
             // arbitrary entry of the same structure could patch against a reverted take.
-            Assert.False(DiffSingerVarianceStateSidecar.TryLoad(52, ModelHash, 5, preferredTakeHash: 99, out _, out _));
-            Assert.True(DiffSingerVarianceStateSidecar.TryLoad(52, ModelHash, 5, preferredTakeHash: null, out ulong takeHash, out _));
+            Assert.False(DiffSingerVarianceStateSidecar.TryLoad(52, ModelHash, 5, preferredTakeHash: 99, takeHasAudio: null, out _, out _));
+            Assert.True(DiffSingerVarianceStateSidecar.TryLoad(52, ModelHash, 5, preferredTakeHash: null, takeHasAudio: null, out ulong takeHash, out _));
             Assert.Equal(7UL, takeHash);
         }
 
@@ -91,8 +91,8 @@ namespace OpenUtau.Core {
 
             string path = DiffSingerVarianceStateSidecar.PathFor(53);
             Assert.True(File.Exists(path));
-            Assert.False(DiffSingerVarianceStateSidecar.TryLoad(53, ModelHash, 4, preferredTakeHash: 1, out _, out _));
-            Assert.True(DiffSingerVarianceStateSidecar.TryLoad(53, ModelHash, 4, preferredTakeHash: 6, out ulong takeHash, out _));
+            Assert.False(DiffSingerVarianceStateSidecar.TryLoad(53, ModelHash, 4, preferredTakeHash: 1, takeHasAudio: null, out _, out _));
+            Assert.True(DiffSingerVarianceStateSidecar.TryLoad(53, ModelHash, 4, preferredTakeHash: 6, takeHasAudio: null, out ulong takeHash, out _));
             Assert.Equal(6UL, takeHash);
         }
 
@@ -102,7 +102,7 @@ namespace OpenUtau.Core {
             string path = DiffSingerVarianceStateSidecar.PathFor(54);
             Assert.True(File.Exists(path));
 
-            Assert.False(DiffSingerVarianceStateSidecar.TryLoad(54, ModelHash ^ 1, 4, preferredTakeHash: 1, out _, out _));
+            Assert.False(DiffSingerVarianceStateSidecar.TryLoad(54, ModelHash ^ 1, 4, preferredTakeHash: 1, takeHasAudio: null, out _, out _));
             Assert.False(File.Exists(path), "A state of another model must not be reused, and must not linger.");
         }
 
@@ -112,7 +112,7 @@ namespace OpenUtau.Core {
             string path = DiffSingerVarianceStateSidecar.PathFor(55);
             File.WriteAllBytes(path, new byte[] { 1, 2, 3, 4, 5 });
 
-            Assert.False(DiffSingerVarianceStateSidecar.TryLoad(55, ModelHash, 4, preferredTakeHash: 1, out _, out _));
+            Assert.False(DiffSingerVarianceStateSidecar.TryLoad(55, ModelHash, 4, preferredTakeHash: 1, takeHasAudio: null, out _, out _));
             Assert.False(File.Exists(path));
         }
 
@@ -122,7 +122,7 @@ namespace OpenUtau.Core {
             DiffSingerVarianceStateSidecar.Save(56, ModelHash, Snapshot(56, 1, MakeState(seed: 1, totalFrames: 4)));
 
             Assert.False(File.Exists(DiffSingerVarianceStateSidecar.PathFor(56)));
-            Assert.False(DiffSingerVarianceStateSidecar.TryLoad(56, ModelHash, 4, preferredTakeHash: 1, out _, out _));
+            Assert.False(DiffSingerVarianceStateSidecar.TryLoad(56, ModelHash, 4, preferredTakeHash: 1, takeHasAudio: null, out _, out _));
         }
 
         [Fact]
@@ -140,7 +140,7 @@ namespace OpenUtau.Core {
         public void SidecarRoundingIsNotAnEdit() {
             var state = MakeState(seed: 3, totalFrames: 5);
             DiffSingerVarianceStateSidecar.Save(59, ModelHash, Snapshot(59, 1, state));
-            Assert.True(DiffSingerVarianceStateSidecar.TryLoad(59, ModelHash, 5, preferredTakeHash: 1, out _, out var loaded));
+            Assert.True(DiffSingerVarianceStateSidecar.TryLoad(59, ModelHash, 5, preferredTakeHash: 1, takeHasAudio: null, out _, out var loaded));
 
             // A fresh prediction of the same conditions must compare equal once quantized.
             var fresh = DiffSingerVariancePatch.QuantizeFloat16(state.speakerEmbed!);
@@ -148,6 +148,24 @@ namespace OpenUtau.Core {
                 loaded.speakerEmbed!, fresh, loaded.result.totalFrames, 1e-4f);
 
             Assert.DoesNotContain(true, mask);
+        }
+
+        [Fact]
+        public void NewestTakeWithAudioStandsInWhenNoMarkerExists() {
+            DiffSingerVarianceStateSidecar.Save(60, ModelHash, Snapshot(60, 1, MakeState(seed: 1, totalFrames: 4)));
+            DiffSingerVarianceStateSidecar.Save(60, ModelHash, Snapshot(60, 2, MakeState(seed: 2, totalFrames: 4)));
+
+            // The newest take has no wav on disk, so a fresh process must not use it.
+            Assert.True(DiffSingerVarianceStateSidecar.TryLoad(
+                60, ModelHash, 4, preferredTakeHash: null,
+                takeHasAudio: takeHash => takeHash == 1,
+                out ulong takeHash, out _));
+            Assert.Equal(1UL, takeHash);
+
+            Assert.False(DiffSingerVarianceStateSidecar.TryLoad(
+                60, ModelHash, 4, preferredTakeHash: null,
+                takeHasAudio: _ => false,
+                out _, out _));
         }
 
         static VarianceRetakeSnapshot Snapshot(

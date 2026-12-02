@@ -43,6 +43,9 @@ namespace OpenUtau.Core.DiffSinger{
 
         public float FrameMs => frameMs;
 
+        /// <summary>Whether the predictor produces the tension channel (needed by the TENC real curve).</summary>
+        internal bool PredictsTension => dsConfig.predict_tension;
+
         /// <summary>
         /// Diagnostic counter of variance predictions, used by tests to pin the lazy
         /// real-curve refresh ("a wav cache hit must not call the variance model again").
@@ -308,17 +311,21 @@ namespace OpenUtau.Core.DiffSinger{
             // Local retaking is a rendering behaviour, not a cache policy: the state is
             // kept in memory either way, so the tensor cache preference no longer gates it.
             ulong? variancePatchKey = localRetake ? varianceStateKey : null;
-            // Updates the in-memory reference and, once the audio is committed, the disk
-            // layer. The sidecar only mirrors the feature it exists for: with local
-            // retaking off there is nothing that would read it after a restart.
+            // The prediction is published only when the caller commits the audio of this
+            // take: a cancelled or failed render must not leave an in-memory reference to
+            // a take the user never heard. The sidecar only mirrors the feature it exists
+            // for; with local retaking off there is nothing that would read it after a
+            // restart, but the in-memory reference is still deferred.
             void PublishState(VariancePatchState state) {
                 if (!keepVarianceReference || !varianceStateKey.HasValue) {
                     return;
                 }
-                variancePatchStates.Set(varianceStateKey.Value, state);
-                if (localRetake && commitState != null) {
+                if (commitState != null) {
                     commitState(new VarianceRetakeSnapshot(
-                        varianceStateKey.Value, phrase.hash, state, phrase.position, phrase.preEffectHash));
+                        varianceStateKey.Value, phrase.hash, state, phrase.position, phrase.preEffectHash,
+                        persistToDisk: localRetake));
+                } else {
+                    variancePatchStates.Set(varianceStateKey.Value, state);
                 }
             }
             // Cache the final pipeline result in a separate namespace from raw predictor outputs.
@@ -333,7 +340,7 @@ namespace OpenUtau.Core.DiffSinger{
             var cachedOutputs = resultCache?.Load();
             if (cachedOutputs != null) {
                 var cachedResult = ParseVarianceResult(cachedOutputs, frameMs, headFrames, tailFrames, totalFrames);
-                PublishState(new VariancePatchState(pitch, speakerEmbed, cachedResult));
+                PublishState(NewState(pitch, speakerEmbed, cachedResult, phrase));
                 return cachedResult;
             }
             VariancePatchState? previous = null;
@@ -373,7 +380,7 @@ namespace OpenUtau.Core.DiffSinger{
                 if (!retakeMask.Any(x => x)) {
                     // Nothing the variance model sees changed: the prediction is the
                     // reference of this take as it stands.
-                    var unchanged = new VariancePatchState(pitch, speakerEmbed, cachedState.result);
+                    var unchanged = NewState(pitch, speakerEmbed, cachedState.result, phrase);
                     PublishState(unchanged);
                     return unchanged.result;
                 }
@@ -435,18 +442,32 @@ namespace OpenUtau.Core.DiffSinger{
                 resultCache.Save(BuildVarianceOutputs(result));
                 phrase.AddCacheFile(resultCache.Filename);
             }
-            PublishState(new VariancePatchState(pitch, speakerEmbed, result));
+            PublishState(NewState(pitch, speakerEmbed, result, phrase));
             return result;
+        }
+
+        /// <summary>The state of one take, tagged with the take and occurrence it belongs to.</summary>
+        static VariancePatchState NewState(
+                float[] pitch, float[]? speakerEmbed, VarianceResult result, RenderPhrase phrase) {
+            return new VariancePatchState(
+                pitch, speakerEmbed, result,
+                takeHash: phrase.hash, phrasePosition: phrase.position, preEffectHash: phrase.preEffectHash);
         }
 
         /// <summary>
         /// Finds the previous take to patch against: the in-memory working set first, then
-        /// the sidecar. The sidecar prefers the take the user actually heard, so a manifest
-        /// holding several takes cannot silently patch against a take that was reverted.
+        /// the sidecar. Only a state that belongs to the take currently on disk may be
+        /// reused; anything else is dropped rather than patched against a reverted take.
         /// </summary>
         bool TryGetPreviousState(RenderPhrase phrase, ulong key, int totalFrames, out VariancePatchState state) {
+            var audibleTake = (phrase.singer as DiffSingerSinger)
+                ?.GetAudibleTake(phrase.position, phrase.preEffectHash);
             if (variancePatchStates.TryGetValue(key, out state!)) {
-                return true;
+                if (!audibleTake.HasValue || state.TakeHash == audibleTake.Value) {
+                    return true;
+                }
+                // The in-memory reference belongs to a take that is no longer on disk.
+                variancePatchStates.Remove(key);
             }
             if (!Preferences.Default.DiffSingerRetakeStateCache ||
                 phrase.singer is not DiffSingerSinger singer) {
@@ -454,8 +475,8 @@ namespace OpenUtau.Core.DiffSinger{
                 return false;
             }
             if (DiffSingerVarianceStateSidecar.TryLoad(
-                    key, varianceHash, totalFrames,
-                    singer.GetAudibleTake(phrase.position, phrase.preEffectHash),
+                    key, varianceHash, totalFrames, audibleTake,
+                    takeHash => DiffSingerRenderer.HasCommittedAudio(singer, takeHash),
                     out _, out var loaded)) {
                 variancePatchStates.Set(key, loaded);
                 state = loaded;
@@ -466,11 +487,24 @@ namespace OpenUtau.Core.DiffSinger{
         }
 
         /// <summary>
-        /// Writes the retake state of a take to the sidecar. Called only after the audio of
-        /// that take was committed, so the disk layer always names a take that can be heard.
+        /// Publishes the retake state of a take after the audio it belongs to was committed,
+        /// and writes the disk layer when local retaking is on.
         /// </summary>
         internal void Commit(VarianceRetakeSnapshot snapshot) {
-            DiffSingerVarianceStateSidecar.Save(snapshot.Key, varianceHash, snapshot);
+            variancePatchStates.Set(snapshot.Key, snapshot.State);
+            if (snapshot.PersistToDisk) {
+                DiffSingerVarianceStateSidecar.Save(snapshot.Key, varianceHash, snapshot);
+            }
+        }
+
+        /// <summary>Forgets every in-memory reference of one phrase occurrence (cache clear).</summary>
+        internal void RemoveForOccurrence(int phrasePosition, ulong preEffectHash) {
+            variancePatchStates.RemoveForOccurrence(phrasePosition, preEffectHash, keepTakeHash: null);
+        }
+
+        /// <summary>Drops in-memory references of one occurrence that belong to another take.</summary>
+        internal void RemoveStaleForOccurrence(int phrasePosition, ulong preEffectHash, ulong audibleTakeHash) {
+            variancePatchStates.RemoveForOccurrence(phrasePosition, preEffectHash, audibleTakeHash);
         }
 
         VarianceResult ParseVarianceResult(

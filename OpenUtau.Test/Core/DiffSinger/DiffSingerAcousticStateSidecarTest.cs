@@ -46,7 +46,7 @@ namespace OpenUtau.Core {
 
             Assert.True(DiffSingerAcousticStateSidecar.TryLoad(
                 10, AcousticHash, Frames, Bins, FrameMs, CurrentConditions(seed: 1),
-                preferredTakeHash: 900, out var loaded));
+                preferredTakeHash: 900, takeHasAudio: null, out var loaded));
 
             Assert.Equal(900UL, loaded.PhraseHash);
             Assert.Equal(960, loaded.PhrasePosition);
@@ -72,17 +72,17 @@ namespace OpenUtau.Core {
 
             Assert.True(DiffSingerAcousticStateSidecar.TryLoad(
                 11, AcousticHash, Frames, Bins, FrameMs, CurrentConditions(seed: 1),
-                preferredTakeHash: 1, out var heard));
+                preferredTakeHash: 1, takeHasAudio: null, out var heard));
             Assert.Equal(1UL, heard.PhraseHash);
 
             Assert.True(DiffSingerAcousticStateSidecar.TryLoad(
                 11, AcousticHash, Frames, Bins, FrameMs, CurrentConditions(seed: 2),
-                preferredTakeHash: null, out var newest));
+                preferredTakeHash: null, takeHasAudio: null, out var newest));
             Assert.Equal(2UL, newest.PhraseHash);
 
             Assert.False(DiffSingerAcousticStateSidecar.TryLoad(
                 11, AcousticHash, Frames, Bins, FrameMs, CurrentConditions(seed: 1),
-                preferredTakeHash: 99, out _));
+                preferredTakeHash: 99, takeHasAudio: null, out _));
         }
 
         [Fact]
@@ -92,7 +92,7 @@ namespace OpenUtau.Core {
 
             Assert.False(DiffSingerAcousticStateSidecar.TryLoad(
                 12, AcousticHash, Frames + 1, Bins, FrameMs, CurrentConditions(seed: 1),
-                preferredTakeHash: 1, out _));
+                preferredTakeHash: 1, takeHasAudio: null, out _));
             Assert.False(File.Exists(path));
         }
 
@@ -103,7 +103,7 @@ namespace OpenUtau.Core {
 
             Assert.False(DiffSingerAcousticStateSidecar.TryLoad(
                 13, AcousticHash ^ 1, Frames, Bins, FrameMs, CurrentConditions(seed: 1),
-                preferredTakeHash: 1, out _));
+                preferredTakeHash: 1, takeHasAudio: null, out _));
             Assert.False(File.Exists(path));
         }
 
@@ -115,7 +115,7 @@ namespace OpenUtau.Core {
 
             Assert.False(DiffSingerAcousticStateSidecar.TryLoad(
                 14, AcousticHash, Frames, Bins, FrameMs, CurrentConditions(seed: 1),
-                preferredTakeHash: 1, out _));
+                preferredTakeHash: 1, takeHasAudio: null, out _));
             Assert.False(File.Exists(path));
         }
 
@@ -127,7 +127,7 @@ namespace OpenUtau.Core {
             Assert.False(File.Exists(DiffSingerAcousticStateSidecar.PathFor(15)));
             Assert.False(DiffSingerAcousticStateSidecar.TryLoad(
                 15, AcousticHash, Frames, Bins, FrameMs, CurrentConditions(seed: 1),
-                preferredTakeHash: 1, out _));
+                preferredTakeHash: 1, takeHasAudio: null, out _));
         }
 
         [Fact]
@@ -146,7 +146,7 @@ namespace OpenUtau.Core {
             var state = MakeState(takeHash: 1, seed: 1);
             DiffSingerAcousticStateSidecar.Save(18, AcousticHash, 960, 42, 1, state);
             Assert.True(DiffSingerAcousticStateSidecar.TryLoad(
-                18, AcousticHash, Frames, Bins, FrameMs, state.Conditions, preferredTakeHash: 1, out var loaded));
+                18, AcousticHash, Frames, Bins, FrameMs, state.Conditions, preferredTakeHash: 1, takeHasAudio: null, out var loaded));
 
             // Recomputing the same conditions must find no changed frame.
             var unchanged = DiffSingerAcousticInpaint.BuildChangedMask(
@@ -166,13 +166,30 @@ namespace OpenUtau.Core {
             var state = MakeState(takeHash: 1, seed: 1);
             DiffSingerAcousticStateSidecar.Save(19, AcousticHash, 960, 42, 1, state);
             Assert.True(DiffSingerAcousticStateSidecar.TryLoad(
-                19, AcousticHash, Frames, Bins, FrameMs, state.Conditions, preferredTakeHash: 1, out var loaded));
+                19, AcousticHash, Frames, Bins, FrameMs, state.Conditions, preferredTakeHash: 1, takeHasAudio: null, out var loaded));
 
             var mask = Enumerable.Repeat(false, Frames).ToArray();
             mask[0] = mask[1] = true;
             Assert.True(DiffSingerAcousticInpaint.VerifyRetainedFrames(
                 loaded.Mel, loaded.Mel, mask, Frames, Bins, out float maxDifference));
             Assert.Equal(0f, maxDifference);
+        }
+
+        [Fact]
+        public void NewestTakeWithAudioStandsInWhenNoMarkerExists() {
+            DiffSingerAcousticStateSidecar.Save(20, AcousticHash, 960, 42, 1, MakeState(1, seed: 1));
+            DiffSingerAcousticStateSidecar.Save(20, AcousticHash, 960, 42, 2, MakeState(2, seed: 2));
+
+            Assert.True(DiffSingerAcousticStateSidecar.TryLoad(
+                20, AcousticHash, Frames, Bins, FrameMs, CurrentConditions(seed: 1),
+                preferredTakeHash: null, takeHasAudio: takeHash => takeHash == 1,
+                out var heard));
+            Assert.Equal(1UL, heard.PhraseHash);
+
+            Assert.False(DiffSingerAcousticStateSidecar.TryLoad(
+                20, AcousticHash, Frames, Bins, FrameMs, CurrentConditions(seed: 1),
+                preferredTakeHash: null, takeHasAudio: _ => false,
+                out _));
         }
 
         static AcousticInpaintState MakeState(ulong takeHash, int seed) {

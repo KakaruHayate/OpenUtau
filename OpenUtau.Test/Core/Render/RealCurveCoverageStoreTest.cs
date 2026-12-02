@@ -138,6 +138,32 @@ namespace OpenUtau.Core {
         }
 
         [Fact]
+        public void RecordingANewTakeDropsTheSameSlotsOlderTake() {
+            var (project, track, part) = PhraseSourceHashTest.BuildFixture();
+            var before = RenderPhrase.FromPart(project, track, part)[0];
+            RealCurveCoverageStore.Record(part, before, new[] {
+                Update("ene", before, 0, 20),
+            });
+
+            // A phoneme edit changes the curve-free identity of the same phrase slot.
+            part.notes.First().phonemeExpressions.First().value = 50;
+            foreach (var phoneme in part.phonemes) {
+                phoneme.Validate(new ValidateOptions(), project, track, part, phoneme.Parent);
+            }
+            var after = RenderPhrase.FromPart(project, track, part)[0];
+            Assert.Equal(before.position, after.position);
+            Assert.Equal(before.end, after.end);
+            Assert.NotEqual(before.preEffectHash, after.preEffectHash);
+
+            RealCurveCoverageStore.Record(part, after, new[] {
+                Update("ene", after, 0, 20),
+            });
+
+            Assert.False(RealCurveCoverageStore.TryGet(part, before, out _));
+            Assert.True(RealCurveCoverageStore.TryGet(part, after, out _));
+        }
+
+        [Fact]
         public void FeatureFlagRestoresTheOldAlwaysRefreshBehaviour() {
             var (project, track, part) = PhraseSourceHashTest.BuildFixture();
             var phrase = RenderPhrase.FromPart(project, track, part)[0];

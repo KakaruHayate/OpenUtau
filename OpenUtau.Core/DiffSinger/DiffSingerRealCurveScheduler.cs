@@ -56,9 +56,15 @@ namespace OpenUtau.Core.DiffSinger {
         static async Task RefreshAsync(UProject project, UVoicePart part, CancellationTokenSource cancellation) {
             try {
                 await Task.Delay(DebounceMs, cancellation.Token);
-                var updates = LoadPartUpdates(project, part, cancellation.Token);
+                var published = LoadPartUpdates(project, part, cancellation.Token);
+                var updates = published.SelectMany(entry => entry.updates).ToList();
                 if (updates.Count > 0 && !cancellation.IsCancellationRequested) {
                     DocManager.Inst.ExecuteCmd(new RealCurvesUpdatedNotification(part, updates));
+                    // Record only once the batch was published: a cancelled or failed batch
+                    // leaves the coverage untouched so the next refresh does not skip it.
+                    foreach (var (phrase, phraseUpdates) in published) {
+                        RealCurveCoverageStore.Record(part, phrase, phraseUpdates);
+                    }
                 }
             } catch (OperationCanceledException) {
             } catch (Exception e) {
@@ -73,7 +79,7 @@ namespace OpenUtau.Core.DiffSinger {
             }
         }
 
-        static IReadOnlyList<RealCurveUpdate> LoadPartUpdates(
+        static IReadOnlyList<(RenderPhrase phrase, RealCurveUpdate[] updates)> LoadPartUpdates(
             UProject project,
             UVoicePart part,
             CancellationToken cancellationToken) {
@@ -87,17 +93,17 @@ namespace OpenUtau.Core.DiffSinger {
                     part.trackNo < 0 ||
                     part.trackNo >= project.tracks.Count ||
                     project.tracks[part.trackNo].RendererSettings.Renderer is not DiffSingerRenderer) {
-                    return Array.Empty<RealCurveUpdate>();
+                    return Array.Empty<(RenderPhrase, RealCurveUpdate[])>();
                 }
                 phrases = part.renderPhrases.ToArray();
             }
             if (phrases.Length == 0) {
-                return Array.Empty<RealCurveUpdate>();
+                return Array.Empty<(RenderPhrase, RealCurveUpdate[])>();
             }
-            var updates = new List<RealCurveUpdate>();
+            var published = new List<(RenderPhrase phrase, RealCurveUpdate[] updates)>();
             foreach (var phrase in phrases) {
                 if (cancellationToken.IsCancellationRequested) {
-                    return Array.Empty<RealCurveUpdate>();
+                    return Array.Empty<(RenderPhrase, RealCurveUpdate[])>();
                 }
                 // A phrase whose take did not change keeps the curves already on screen;
                 // only the phrases the edit actually touched need the variance model.
@@ -106,11 +112,10 @@ namespace OpenUtau.Core.DiffSinger {
                 }
                 var phraseUpdates = RealCurveUpdater.LoadPhraseUpdates(part, phrase);
                 if (phraseUpdates.Length > 0) {
-                    RealCurveCoverageStore.Record(part, phrase, phraseUpdates);
-                    updates.AddRange(phraseUpdates);
+                    published.Add((phrase, phraseUpdates));
                 }
             }
-            return updates;
+            return published;
         }
         public static void CancelAll() {
             lock (lockObj) {

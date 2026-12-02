@@ -40,6 +40,9 @@ namespace OpenUtau.Core.DiffSinger {
             DiffSingerUtils.VarianceDeltaFunctions;
 
         static readonly object lockObj = new object();
+        /// <summary>State publications waiting for the render engine to register the take.</summary>
+        readonly Dictionary<RenderPhrase, Action> pendingTakeCommits = new();
+        readonly object pendingTakeCommitsLock = new object();
 
         public USingerType SingerType => USingerType.DiffSinger;
 
@@ -124,16 +127,6 @@ namespace OpenUtau.Core.DiffSinger {
                             Log.Error(e, "Failed to read cached render, re-rendering.");
                         }
                     }
-                    if (result.samples != null) {
-                        // The wav on disk is authoritative for its phrase hash. A mel kept
-                        // for another version of the same phrase must not be reused, or the
-                        // untouched frames would silently come from the wrong take.
-                        singer.AcousticInpaintStates.RemoveForPhrase(
-                            phrase.position, phrase.preEffectHash, phrase.hash);
-                        // Remember which take the user hears there: the sidecar must hand a
-                        // later retake the state of this take, not of a take it replaced.
-                        singer.MarkAudibleTake(phrase);
-                    }
                     if (result.samples == null) {
                         result.samples = InvokeDiffsinger(phrase, depth, steps, cancellation, renderEvents,
                             out var publishInpaintState, out var publishVarianceState);
@@ -141,9 +134,25 @@ namespace OpenUtau.Core.DiffSinger {
                             Wave.WriteMono16Wav(wavPath, result.samples);
                             // The wav is the take the next render will compare edits
                             // against; a failed write must leave the previous reference.
-                            publishInpaintState?.Invoke();
-                            publishVarianceState?.Invoke();
-                            singer.MarkAudibleTake(phrase);
+                            if (publishInpaintState != null || publishVarianceState != null) {
+                                Action commit = () => {
+                                    publishInpaintState?.Invoke();
+                                    publishVarianceState?.Invoke();
+                                };
+                                if (isPreRender) {
+                                    // The render engine has not registered the take yet; a
+                                    // cancelled pass must not leave a reference to audio it
+                                    // never registered, so publish on registration.
+                                    lock (pendingTakeCommitsLock) {
+                                        pendingTakeCommits[phrase] = commit;
+                                        if (pendingTakeCommits.Count > 256) {
+                                            pendingTakeCommits.Clear();
+                                        }
+                                    }
+                                } else {
+                                    commit();
+                                }
+                            }
                         }
                     }
                     if (result.samples != null) {
@@ -154,6 +163,33 @@ namespace OpenUtau.Core.DiffSinger {
                 }
             });
             return task;
+        }
+
+        /// <summary>
+        /// Called by the render engine once it registered the take in the pass. Only then is
+        /// the take one the user hears there, so the pending state publication, the audible
+        /// marker and the retake references are updated here instead of at the end of
+        /// <see cref="Render"/> (a cancelled pass must not leave a reference to audio it
+        /// never registered).
+        /// </summary>
+        public void OnTakeRegistered(RenderPhrase phrase) {
+            Action? commit = null;
+            lock (pendingTakeCommitsLock) {
+                if (pendingTakeCommits.Remove(phrase, out var pending)) {
+                    commit = pending;
+                }
+            }
+            commit?.Invoke();
+            if (phrase.singer is not DiffSingerSinger singer) {
+                return;
+            }
+            singer.MarkAudibleTake(phrase);
+            singer.ForgetStaleVarianceReference(phrase.position, phrase.preEffectHash, phrase.hash);
+            // The wav on disk is authoritative for its phrase hash. A mel kept for
+            // another version of the same phrase must not be reused, or the untouched
+            // frames would silently come from the wrong take.
+            singer.AcousticInpaintStates.RemoveForPhrase(
+                phrase.position, phrase.preEffectHash, phrase.hash);
         }
 
         static (double depth, int steps) RenderSamplingSettings(DiffSingerSinger singer) {
@@ -170,11 +206,27 @@ namespace OpenUtau.Core.DiffSinger {
 
         /// <summary>The wav cache file of a phrase's take: the hash includes pitch and curves.</summary>
         static string WavCachePath(RenderPhrase phrase, double depth, int steps) =>
-            Path.Join(PathManager.Inst.CachePath, $"ds-{phrase.hash:x16}-depth{depth:f2}-steps{steps}.wav");
+            WavCachePath(phrase.hash, depth, steps);
+
+        static string WavCachePath(ulong takeHash, double depth, int steps) =>
+            Path.Join(PathManager.Inst.CachePath, $"ds-{takeHash:x16}-depth{depth:f2}-steps{steps}.wav");
 
         static string WavCachePath(DiffSingerSinger singer, RenderPhrase phrase) {
             var (depth, steps) = RenderSamplingSettings(singer);
             return WavCachePath(phrase, depth, steps);
+        }
+
+        /// <summary>
+        /// Whether the wav of a take is on disk. A sidecar reference without a marker may
+        /// only belong to a take whose audio exists; anything else is not what the user hears.
+        /// </summary>
+        internal static bool HasCommittedAudio(DiffSingerSinger singer, ulong takeHash) {
+            try {
+                var (depth, steps) = RenderSamplingSettings(singer);
+                return File.Exists(WavCachePath(takeHash, depth, steps));
+            } catch {
+                return false;
+            }
         }
         /*result format: 
         result.samples: Rendered audio, float[]
@@ -317,6 +369,13 @@ namespace OpenUtau.Core.DiffSinger {
                     singer.acousticHash, phrase.position, phrase.preEffectHash,
                     tokens, durations, languages, totalFrames, bins, frameMs, depth, steps);
                 previousState = singer.AcousticInpaintStates.TryGet(inpaintKey.Value);
+                // The in-memory reference must belong to the take on disk; a state kept for
+                // another version of the phrase (e.g. after switching sampling settings and
+                // back) would mix that take's frames into the kept region.
+                var audibleTake = singer.GetAudibleTake(phrase.position, phrase.preEffectHash);
+                if (previousState != null && audibleTake.HasValue && previousState.PhraseHash != audibleTake.Value) {
+                    previousState = null;
+                }
             }
             bool keepReference = acousticInpaint || previousState != null;
             float[] f0 = DiffSingerUtils.SampleCurve(phrase, phrase.pitches, 0, frameMs, totalFrames, headFrames, tailFrames, 
@@ -734,7 +793,9 @@ namespace OpenUtau.Core.DiffSinger {
                 int totalFrames, int bins, float frameMs, IReadOnlyList<AcousticCondition> conditions) {
             if (!DiffSingerAcousticStateSidecar.TryLoad(
                     key, singer.acousticHash, totalFrames, bins, frameMs, conditions,
-                    singer.GetAudibleTake(phrase.position, phrase.preEffectHash), out var state)) {
+                    singer.GetAudibleTake(phrase.position, phrase.preEffectHash),
+                    takeHash => HasCommittedAudio(singer, takeHash),
+                    out var state)) {
                 return null;
             }
             singer.AcousticInpaintStates.Set(state);
