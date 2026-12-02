@@ -379,7 +379,12 @@ namespace OpenUtau.Core.DiffSinger {
             // against a take from before the feature was switched off.
             ulong? inpaintKey = null;
             AcousticInpaintState? previousState = null;
-            if ((acousticInpaintSupported || melSplice) && !hasXsy) {
+            // A non-inpainting bank only needs the key to track a reference that already
+            // exists: when retaking is off the splice path is not selected, but an
+            // existing reference must still be refreshed with the newly rendered take.
+            bool tracksAcousticReference = acousticInpaintSupported || melSplice
+                || Preferences.Default.DiffSingerRetakeStateCache;
+            if (tracksAcousticReference && !hasXsy) {
                 inpaintKey = DiffSingerAcousticInpaint.BuildKey(
                     singer.acousticHash, phrase.position, phrase.preEffectHash,
                     tokens, durations, languages, totalFrames, bins, frameMs, depth, steps);
@@ -920,11 +925,13 @@ namespace OpenUtau.Core.DiffSinger {
                 return new List<RenderRealCurveResult>(0);
             }
             using var dmlScope = Onnx.EnterDmlScope();
-            // Use the reference inside SessionLock so a concurrent FreeMemory cannot dispose it first.
-            var variancePredictor = singer.getVariancePredictor()!;
+            // Acquire and use the reference inside SessionLock so a concurrent FreeMemory
+            // cannot dispose it between the lookup and Process.
+            DsVariance variancePredictor;
             VarianceRetakeSnapshot? snapshot = null;
             VarianceResult result;
             lock (singer.SessionLock) {
+                variancePredictor = singer.getVariancePredictor()!;
                 result = variancePredictor.Process(phrase, current => snapshot = current);
             }
             // Recomputing the real curves of a take whose wav is already on disk is also a

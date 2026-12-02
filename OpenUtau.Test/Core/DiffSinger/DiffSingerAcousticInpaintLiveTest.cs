@@ -420,6 +420,54 @@ namespace OpenUtau.Core {
         }
 
         /// <summary>
+        /// For a non-inpainting bank, a render with retakes off must still refresh an
+        /// existing splice reference: otherwise OnTakeRegistered drops it and a later
+        /// local edit falls back to a full-phrase render.
+        /// </summary>
+        [Fact]
+        public void MelSpliceReferenceFollowsTheHeardTakeWhileRetakesAreOff() {
+            using var fixture = new Fixture(requireInpaint: false);
+            var (project, track, part) = BuildPart(fixture.Singer, fixture.Renderer);
+            var pitch = AddCurve(project, part, UstxFormat.PITD, "pitch bend", -1200, 1200, 0);
+
+            var phrase1 = BuildPhrase(project, track, part, 1);
+            fixture.PrepareFirstTake(phrase1);
+            fixture.Render(phrase1);
+            var state1 = fixture.TakeState();
+            float[] mel1 = state1.Mel.ToArray();
+
+            // Retakes off: a plain full render. The reference must follow that take.
+            Preferences.Default.DiffSingerLocalRetakeLevel = (int)DiffSingerLocalRetake.Off;
+            pitch.ys[pitch.ys.Count / 3] += 150;
+            var phrase2 = BuildPhrase(project, track, part, 2);
+            fixture.PrepareTake(phrase2);
+            fixture.Render(phrase2);
+            var state2 = fixture.TakeState();
+            Assert.NotSame(state1, state2);
+            Assert.Equal((ulong)phrase2.hash, state2.PhraseHash);
+            Assert.False(mel1.SequenceEqual(state2.Mel),
+                "A render with retaking off should replace the reference with the new take.");
+
+            // Retakes on again: the next edit keeps take 2's frames outside the edit.
+            Preferences.Default.DiffSingerLocalRetakeLevel = (int)DiffSingerLocalRetake.VarianceAndAcoustic;
+            pitch.ys[pitch.ys.Count * 3 / 4] += 150;
+            var phrase3 = BuildPhrase(project, track, part, 3);
+            fixture.PrepareTake(phrase3);
+            fixture.Render(phrase3);
+            var state3 = fixture.TakeState();
+            Assert.Equal((ulong)phrase3.hash, state3.PhraseHash);
+
+            bool[] mask = DiffSingerAcousticInpaint.Expand(
+                DiffSingerAcousticInpaint.BuildChangedMask(
+                    state2.Conditions, state3.Conditions, state2.TotalFrames),
+                DiffSingerAcousticInpaint.SpliceMarginFrames);
+            Assert.Contains(true, mask);
+            Assert.Contains(false, mask);
+            Assert.Equal(0, CountMelDifferencesOutside(
+                state2.Mel.ToArray(), state3.Mel.ToArray(), mask, state2.Bins));
+        }
+
+        /// <summary>
         /// The actual goal of the splice path: a partial pitch edit must leave the mel (and
         /// therefore the audio away from the seam) of a non-inpainting voicebank untouched,
         /// where the plain full re-render changes the whole phrase's mel.
