@@ -305,6 +305,47 @@ namespace OpenUtau.Core {
                 $"TENC changed on {changed}/{tenc1.values.Length} frames; the sidecar state was not reused.");
         }
 
+        /// <summary>
+        /// The acoustic retake state must survive the same restart: the kept frames come
+        /// from the heard take's mel (stored as float16), and only the edited frames are
+        /// regenerated.
+        /// </summary>
+        [Fact]
+        public void AcousticRetakeStateSurvivesARestart() {
+            using var fixture = new Fixture();
+            var (project, track, part) = BuildPart(fixture.Singer, fixture.Renderer);
+            var pitch = AddCurve(project, part, UstxFormat.PITD, "pitch bend", -1200, 1200, 0);
+
+            var phrase1 = BuildPhrase(project, track, part, 1);
+            fixture.Render(phrase1);
+            var state1 = fixture.TakeState();
+            float[] mel1 = state1.Mel.ToArray();
+            var sidecarDirectory = Path.Combine(
+                PathManager.Inst.CachePath, DiffSingerAcousticStateSidecar.DirectoryName);
+            Assert.NotEmpty(Directory.GetFiles(sidecarDirectory, "*.bin"));
+
+            fixture.DsSinger.FreeMemory();
+
+            pitch.ys[pitch.ys.Count / 2] += 200;
+            var phrase2 = BuildPhrase(project, track, part, 2);
+            fixture.Render(phrase2);
+            var state2 = fixture.TakeState();
+
+            bool[] mask = DiffSingerAcousticInpaint.Expand(
+                DiffSingerAcousticInpaint.BuildChangedMask(
+                    state1.Conditions, state2.Conditions, state1.TotalFrames),
+                DiffSingerAcousticInpaint.MarginFrames);
+            Assert.Contains(true, mask);
+            Assert.Contains(false, mask);
+            Assert.True(DiffSingerAcousticInpaint.CountChanged(mask) < state1.TotalFrames,
+                "The restart must keep the unedited frames.");
+            var quantizedMel = mel1.Select(value => (float)(Half)value).ToArray();
+            Assert.True(
+                DiffSingerAcousticInpaint.VerifyRetainedFrames(
+                    state2.Mel, quantizedMel, mask, state1.TotalFrames, state1.Bins, out float maxDifference),
+                $"Kept mel frames do not match the heard take (max difference {maxDifference}).");
+        }
+
         static bool[] CompareMask(AcousticInpaintState previous, AcousticInpaintState current) {
             // The mask the renderer used, rebuilt from the two condition snapshots.
             bool[] mask = DiffSingerAcousticInpaint.Expand(
@@ -468,10 +509,14 @@ namespace OpenUtau.Core {
                     }
                     // Retake state sidecars belong to those wavs; a stale one from an
                     // earlier run must not be mistaken for the take this test heard.
-                    var sidecarDirectory = Path.Combine(
-                        PathManager.Inst.CachePath, DiffSingerVarianceStateSidecar.DirectoryName);
-                    if (Directory.Exists(sidecarDirectory)) {
-                        Directory.Delete(sidecarDirectory, recursive: true);
+                    foreach (var directoryName in new[] {
+                        DiffSingerVarianceStateSidecar.DirectoryName,
+                        DiffSingerAcousticStateSidecar.DirectoryName,
+                    }) {
+                        var directory = Path.Combine(PathManager.Inst.CachePath, directoryName);
+                        if (Directory.Exists(directory)) {
+                            Directory.Delete(directory, recursive: true);
+                        }
                     }
 
                     SingerManager.Inst.SearchAllSingers();

@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -16,21 +17,31 @@ namespace OpenUtau.Core.DiffSinger {
         public readonly float[] Values;
         /// <summary>1 for a per-frame scalar, or the width of a per-frame vector (spk_embed).</summary>
         public readonly int ValuesPerFrame;
+        /// <summary>
+        /// Per-frame hashes of the values, set instead of <see cref="Values"/> when the
+        /// condition was reloaded from the sidecar. The changed-frame mask only needs to
+        /// know whether a frame's conditioning is bit-identical, not the values themselves.
+        /// </summary>
+        public readonly ulong[]? FrameHashes;
 
-        public AcousticCondition(string name, float[] values, int valuesPerFrame = 1) {
+        public AcousticCondition(string name, float[] values, int valuesPerFrame = 1, ulong[]? frameHashes = null) {
             Name = name;
             Values = values ?? Array.Empty<float>();
             ValuesPerFrame = Math.Max(1, valuesPerFrame);
+            FrameHashes = frameHashes;
         }
 
+        public int FrameCount => FrameHashes?.Length ?? Values.Length / ValuesPerFrame;
+
         public AcousticCondition Clone() =>
-            new AcousticCondition(Name, (float[])Values.Clone(), ValuesPerFrame);
+            new AcousticCondition(Name, (float[])Values.Clone(), ValuesPerFrame,
+                FrameHashes == null ? null : (ulong[])FrameHashes.Clone());
 
         public bool SameLayout(AcousticCondition? other) =>
             other != null &&
             string.Equals(Name, other.Name, StringComparison.Ordinal) &&
             ValuesPerFrame == other.ValuesPerFrame &&
-            Values.Length == other.Values.Length;
+            FrameCount == other.FrameCount;
     }
 
     /// <summary>
@@ -368,6 +379,15 @@ namespace OpenUtau.Core.DiffSinger {
                     Array.Fill(changed, true);
                     return changed;
                 }
+                if (before.FrameHashes != null) {
+                    // Reloaded from the sidecar: compare the frame hashes, the only form
+                    // the manifest keeps for wide conditions.
+                    var afterHashes = after.FrameHashes ?? HashFrames(after);
+                    for (int frame = 0; frame < totalFrames && frame < before.FrameHashes.Length; frame++) {
+                        changed[frame] |= frame >= afterHashes.Length || before.FrameHashes[frame] != afterHashes[frame];
+                    }
+                    continue;
+                }
                 float epsilon = string.Equals(before.Name, "f0", StringComparison.Ordinal)
                     ? F0Epsilon
                     : ConditionEpsilon;
@@ -380,6 +400,30 @@ namespace OpenUtau.Core.DiffSinger {
                 }
             }
             return changed;
+        }
+
+        /// <summary>
+        /// Per-frame hashes of a condition's values. The sidecar stores wide conditions this
+        /// way: the changed-frame mask only needs to know whether a frame is bit-identical.
+        /// </summary>
+        public static ulong[] HashFrames(AcousticCondition condition) {
+            if (condition.FrameHashes != null) {
+                return condition.FrameHashes;
+            }
+            int frames = condition.FrameCount;
+            int width = condition.ValuesPerFrame;
+            var hashes = new ulong[frames];
+            var bytes = new byte[width * sizeof(float)];
+            for (int frame = 0; frame < frames; frame++) {
+                int offset = frame * width;
+                for (int i = 0; i < width; i++) {
+                    BinaryPrimitives.WriteSingleLittleEndian(
+                        bytes.AsSpan(i * sizeof(float)),
+                        offset + i < condition.Values.Length ? condition.Values[offset + i] : 0f);
+                }
+                hashes[frame] = XXH64.DigestOf(bytes);
+            }
+            return hashes;
         }
 
         /// <summary>Grows every changed frame by <paramref name="margin"/> frames on both sides, clipped to the phrase.</summary>

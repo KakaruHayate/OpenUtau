@@ -46,6 +46,7 @@ namespace OpenUtau.Core.DiffSinger {
             // The sidecars are keyed by structural identity, which is not derivable from
             // the phrase alone, so they are found by the occurrence header they carry.
             DiffSingerVarianceStateSidecar.DeleteOccurrence(phrasePosition, preEffectHash);
+            DiffSingerAcousticStateSidecar.DeleteOccurrence(phrasePosition, preEffectHash);
         }
 
         /// <summary>

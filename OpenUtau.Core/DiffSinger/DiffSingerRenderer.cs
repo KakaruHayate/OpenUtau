@@ -562,6 +562,12 @@ namespace OpenUtau.Core.DiffSinger {
                     }
                 }
             }
+            if (acousticInpaint && previousState == null && inpaintKey.HasValue) {
+                // The in-memory working set does not span a restart; the disk layer keeps
+                // the take the user heard for exactly this structural phrase.
+                previousState = LoadAcousticPreviousState(
+                    singer, phrase, inpaintKey.Value, totalFrames, bins, frameMs, acousticConditions);
+            }
             bool[] inpaintMask = Array.Empty<bool>();
             bool inpaintPartial = false;
             bool inpaintUnchanged = false;
@@ -683,22 +689,56 @@ namespace OpenUtau.Core.DiffSinger {
             // Publish only now that the waveform exists, and let the caller commit the
             // reference after the WAV write: a cancellation, a vocoder failure or a
             // failed write must not leave a reference for a take that was never stored.
-            if (inpaintKey.HasValue) {
+            var inpaintKeyForPublish = inpaintKey;
+            if (inpaintKeyForPublish.HasValue) {
                 if (inpaintUnchanged && previousState != null) {
                     var unchanged = previousState;
-                    publishInpaintState = () => unchanged.PhraseHash = phrase.hash;
+                    var takeHash = phrase.hash;
+                    publishInpaintState = () => {
+                        unchanged.PhraseHash = takeHash;
+                        if (Preferences.Default.DiffSingerRetakeStateCache) {
+                            DiffSingerAcousticStateSidecar.Save(
+                                inpaintKeyForPublish.Value, singer.acousticHash,
+                                phrase.position, phrase.preEffectHash, takeHash, unchanged);
+                        }
+                    };
                 } else if (acousticInpaint || previousState != null) {
                     // Store the take this render produced. With local retaking off this
                     // only refreshes a reference that already exists, so enabling the
                     // feature later compares against the take the user heard.
                     var state = new AcousticInpaintState(
-                        inpaintKey.Value, singer.acousticHash, phrase.position,
+                        inpaintKeyForPublish.Value, singer.acousticHash, phrase.position,
                         totalFrames, bins, frameMs,
                         rawMel, acousticConditions, phrase.preEffectHash, phrase.hash);
-                    publishInpaintState = () => singer.AcousticInpaintStates.Set(state);
+                    publishInpaintState = () => {
+                        singer.AcousticInpaintStates.Set(state);
+                        if (acousticInpaint && Preferences.Default.DiffSingerRetakeStateCache) {
+                            DiffSingerAcousticStateSidecar.Save(
+                                inpaintKeyForPublish.Value, singer.acousticHash,
+                                phrase.position, phrase.preEffectHash, state.PhraseHash, state);
+                        }
+                    };
                 }
             }
             return samples;
+        }
+
+        /// <summary>
+        /// Loads the previous acoustic take from the disk layer after the in-memory working
+        /// set missed. The manifest is asked for the take the user last heard; if it cannot
+        /// name that take the render falls back to a full sampling pass instead of mixing
+        /// frames of a take that is not on disk.
+        /// </summary>
+        static AcousticInpaintState? LoadAcousticPreviousState(
+                DiffSingerSinger singer, RenderPhrase phrase, ulong key,
+                int totalFrames, int bins, float frameMs, IReadOnlyList<AcousticCondition> conditions) {
+            if (!DiffSingerAcousticStateSidecar.TryLoad(
+                    key, singer.acousticHash, totalFrames, bins, frameMs, conditions,
+                    singer.GetAudibleTake(phrase.position, phrase.preEffectHash), out var state)) {
+                return null;
+            }
+            singer.AcousticInpaintStates.Set(state);
+            return state;
         }
 
         public RenderPitchResult LoadRenderedPitch(RenderPhrase phrase) {
