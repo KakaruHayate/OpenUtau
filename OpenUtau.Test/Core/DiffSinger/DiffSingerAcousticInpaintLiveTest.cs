@@ -114,6 +114,35 @@ namespace OpenUtau.Core {
         }
 
         /// <summary>
+        /// A local pitch edit must reuse the previous variance prediction outside the
+        /// retaken frames, so the displayed real tension curve changes only there.
+        /// </summary>
+        [Fact]
+        public void PitchEditKeepsVarianceRealCurvesOutsideTheEditedFrames() {
+            using var fixture = new Fixture();
+            var (project, track, part) = BuildPart(fixture.Singer, fixture.Renderer);
+            var pitch = AddCurve(project, part, UstxFormat.PITD, "pitch bend", -1200, 1200, 0);
+
+            var phrase1 = BuildPhrase(project, track, part, 1);
+            var tenc1 = fixture.RenderWithRealCurves(phrase1).Single(curve => curve.abbr == UstxFormat.TENC);
+
+            pitch.ys[pitch.ys.Count / 2] += 200;
+            var phrase2 = BuildPhrase(project, track, part, 2);
+            var tenc2 = fixture.RenderWithRealCurves(phrase2).Single(curve => curve.abbr == UstxFormat.TENC);
+
+            Assert.Equal(tenc1.values.Length, tenc2.values.Length);
+            int changed = 0;
+            for (int i = 0; i < tenc1.values.Length; i++) {
+                if (Math.Abs(tenc1.values[i] - tenc2.values[i]) > 1e-4f) {
+                    changed++;
+                }
+            }
+            Assert.True(changed > 0, "The pitch edit should change tension near the edit.");
+            Assert.True(changed < tenc1.values.Length / 4,
+                $"TENC changed on {changed}/{tenc1.values.Length} frames; the variance state was not reused.");
+        }
+
+        /// <summary>
         /// Enabling local retaking after rendering with it off must keep the frames of
         /// the take the user last heard, not those of the take from before it was
         /// disabled.
@@ -365,6 +394,18 @@ namespace OpenUtau.Core {
                     .GetAwaiter().GetResult();
                 Assert.NotNull(result.samples);
                 return result.samples;
+            }
+
+            /// <summary>Renders and returns the real curves the renderer reported for that phrase.</summary>
+            public System.Collections.Generic.IReadOnlyList<RenderRealCurveResult> RenderWithRealCurves(RenderPhrase phrase) {
+                using var cancellation = new CancellationTokenSource();
+                System.Collections.Generic.IReadOnlyList<RenderRealCurveResult> curves = null!;
+                var events = new RenderPhraseEvents(list => curves = list);
+                var result = Renderer.Render(
+                    phrase, new Progress(phrase.phones.Length), 0, cancellation, false, events)
+                    .GetAwaiter().GetResult();
+                Assert.NotNull(result.samples);
+                return curves;
             }
 
             /// <summary>The state the acoustic render just kept, with the phrase identity checked.</summary>

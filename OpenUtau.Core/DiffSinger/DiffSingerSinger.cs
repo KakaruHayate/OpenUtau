@@ -72,7 +72,7 @@ namespace OpenUtau.Core.DiffSinger {
         /// a phrase. Cleared when the models are freed; the mel is a few hundred KB to a
         /// few MB for a long phrase, so it must not outlive the render sessions.
         /// </summary>
-        public readonly AcousticInpaintStateCache AcousticInpaintStates = new AcousticInpaintStateCache(8);
+        public readonly AcousticInpaintStateCache AcousticInpaintStates = new AcousticInpaintStateCache(512, 256L * 1024 * 1024);
         bool? acousticInpaintSupported;
         /// <summary>
         /// Whether the exported inpaint_mask input is bool (the current interface) or

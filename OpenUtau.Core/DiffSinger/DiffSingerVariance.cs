@@ -35,7 +35,7 @@ namespace OpenUtau.Core.DiffSinger{
         IG2p g2p;
         float frameMs;
         DiffSingerSpeakerEmbedManager speakerEmbedManager;
-        const int VariancePatchStateCapacity = 16;
+        const int VariancePatchStateCapacity = 512;
         readonly VariancePatchStateCache variancePatchStates =
             new VariancePatchStateCache(VariancePatchStateCapacity);
 

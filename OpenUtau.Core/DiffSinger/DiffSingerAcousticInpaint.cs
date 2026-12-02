@@ -99,15 +99,21 @@ namespace OpenUtau.Core.DiffSinger {
     /// <summary>Least-recently-used store of <see cref="AcousticInpaintState"/>, per singer.</summary>
     internal sealed class AcousticInpaintStateCache {
         readonly int capacity;
+        readonly long budgetBytes;
+        long totalBytes;
         readonly object gate = new object();
         readonly Dictionary<ulong, LinkedListNode<(ulong key, AcousticInpaintState state)>> entries = new();
         readonly LinkedList<(ulong key, AcousticInpaintState state)> recency = new();
 
-        public AcousticInpaintStateCache(int capacity) {
+        public AcousticInpaintStateCache(int capacity, long budgetBytes = long.MaxValue) {
             if (capacity <= 0) {
                 throw new ArgumentOutOfRangeException(nameof(capacity));
             }
+            if (budgetBytes <= 0) {
+                throw new ArgumentOutOfRangeException(nameof(budgetBytes));
+            }
             this.capacity = capacity;
+            this.budgetBytes = budgetBytes;
         }
 
         public int Count {
@@ -132,20 +138,39 @@ namespace OpenUtau.Core.DiffSinger {
         public void Set(AcousticInpaintState state) {
             lock (gate) {
                 if (entries.TryGetValue(state.Key, out var existing)) {
+                    totalBytes -= Size(existing.Value.state);
                     existing.Value = (state.Key, state);
+                    totalBytes += Size(state);
                     recency.Remove(existing);
                     recency.AddFirst(existing);
+                    EvictOverBudgetLocked();
                     return;
                 }
                 var node = recency.AddFirst((state.Key, state));
                 entries.Add(state.Key, node);
-                if (entries.Count <= capacity) {
+                totalBytes += Size(state);
+                EvictOverBudgetLocked();
+            }
+        }
+
+        void EvictOverBudgetLocked() {
+            while (entries.Count > capacity || totalBytes > budgetBytes) {
+                var oldest = recency.Last;
+                if (oldest == null) {
                     return;
                 }
-                var oldest = recency.Last!;
+                totalBytes -= Size(oldest.Value.state);
                 recency.RemoveLast();
                 entries.Remove(oldest.Value.key);
             }
+        }
+
+        static long Size(AcousticInpaintState state) {
+            long bytes = state.Mel.LongLength * sizeof(float);
+            foreach (var condition in state.Conditions) {
+                bytes += condition.Values.LongLength * sizeof(float);
+            }
+            return bytes;
         }
 
         public void Remove(ulong key) {
@@ -199,6 +224,7 @@ namespace OpenUtau.Core.DiffSinger {
             lock (gate) {
                 entries.Clear();
                 recency.Clear();
+                totalBytes = 0;
             }
         }
 
@@ -213,6 +239,7 @@ namespace OpenUtau.Core.DiffSinger {
             if (!entries.TryGetValue(key, out var node)) {
                 return;
             }
+            totalBytes -= Size(node.Value.state);
             entries.Remove(key);
             recency.Remove(node);
         }

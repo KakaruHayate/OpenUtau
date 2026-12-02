@@ -206,6 +206,17 @@ namespace OpenUtau.Core {
         }
 
         [Fact]
+        public void Cache_EvictsByByteBudget() {
+            // 4 mel floats + 2 condition floats = 24 bytes per state.
+            var cache = new AcousticInpaintStateCache(10, budgetBytes: 30);
+            cache.Set(State(1, 10, 100, new float[] { 1, 2, 3, 4 }, Cond("energy", 0, 0)));
+            cache.Set(State(2, 10, 200, new float[] { 2, 2, 2, 2 }, Cond("energy", 0, 0)));
+
+            Assert.Null(cache.TryGet(1));
+            Assert.NotNull(cache.TryGet(2));
+        }
+
+        [Fact]
         public void Cache_EvictsTheLeastRecentlyUsedState() {
             var cache = new AcousticInpaintStateCache(2);
             cache.Set(State(1, 10, 100, new float[] { 1, 1, 1, 1 }, Cond("energy", 0, 0)));
