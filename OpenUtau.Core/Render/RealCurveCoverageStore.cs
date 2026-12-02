@@ -142,21 +142,6 @@ namespace OpenUtau.Core.Render {
             }
         }
 
-        /// <summary>Drops one occurrence: its cached audio was deleted, so the curves must be recomputed.</summary>
-        public static void InvalidateOccurrence(UVoicePart part, int phrasePosition, ulong preEffectHash) {
-            lock (gate) {
-                if (!parts.TryGetValue(part, out var entries)) {
-                    return;
-                }
-                var stale = entries.Keys
-                    .Where(key => key.Position == phrasePosition && key.PreEffectHash == preEffectHash)
-                    .ToArray();
-                foreach (var key in stale) {
-                    entries.Remove(key);
-                }
-            }
-        }
-
         /// <summary>For tests: the number of covered occurrences of a part.</summary>
         internal static int Count(UVoicePart part) {
             lock (gate) {

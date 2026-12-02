@@ -75,7 +75,7 @@ namespace OpenUtau.Core.DiffSinger {
         /// discarded so the next save starts clean.
         /// </summary>
         public static bool TryLoad(
-                ulong structuralKey, ulong modelHash, ulong? preferredTakeHash,
+                ulong structuralKey, ulong modelHash, int expectedTotalFrames, ulong? preferredTakeHash,
                 out ulong takeHash, out VariancePatchState state) {
             takeHash = 0;
             state = null!;
@@ -88,7 +88,7 @@ namespace OpenUtau.Core.DiffSinger {
                     return false;
                 }
                 try {
-                    var manifest = ReadManifest(path, structuralKey, modelHash);
+                    var manifest = ReadManifest(path, modelHash, expectedTotalFrames);
                     // The reference must be the take the user heard; only when no render has
                     // marked one yet does the newest entry stand in for it.
                     var entry = preferredTakeHash.HasValue
@@ -96,7 +96,7 @@ namespace OpenUtau.Core.DiffSinger {
                             .Where(candidate => candidate.TakeHash == preferredTakeHash.Value)
                             .OrderByDescending(candidate => candidate.LastUsed)
                             .FirstOrDefault()
-                        : manifest.Entries.OrderByDescending(candidate => candidate.LastUsed).First();
+                        : manifest.Entries.OrderByDescending(candidate => candidate.LastUsed).FirstOrDefault();
                     if (entry == null) {
                         return false;
                     }
@@ -127,7 +127,8 @@ namespace OpenUtau.Core.DiffSinger {
                     var entries = new List<ManifestEntry>();
                     if (File.Exists(path)) {
                         try {
-                            entries.AddRange(ReadManifest(path, structuralKey, modelHash).Entries);
+                            entries.AddRange(ReadManifest(
+                                path, modelHash, snapshot.State.result.totalFrames).Entries);
                         } catch (Exception e) {
                             Log.Debug(e, "Replacing unreadable DiffSinger variance retake state {Path}.", path);
                         }
@@ -186,12 +187,6 @@ namespace OpenUtau.Core.DiffSinger {
             }
         }
 
-        public static void Delete(ulong structuralKey) {
-            lock (gate) {
-                TryDelete(PathFor(structuralKey));
-            }
-        }
-
         sealed class ManifestEntry {
             public ulong TakeHash;
             public long LastUsed;
@@ -221,7 +216,7 @@ namespace OpenUtau.Core.DiffSinger {
             return true;
         }
 
-        static Manifest ReadManifest(string path, ulong structuralKey, ulong modelHash) {
+        static Manifest ReadManifest(string path, ulong modelHash, int expectedTotalFrames) {
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
             using var reader = new BinaryReader(stream, Encoding.UTF8, leaveOpen: false);
             ReadHeader(reader, out ulong storedModelHash, out _, out _);
@@ -232,14 +227,20 @@ namespace OpenUtau.Core.DiffSinger {
             int headFrames = reader.ReadInt32();
             int tailFrames = reader.ReadInt32();
             int totalFrames = reader.ReadInt32();
-            if (totalFrames < 0 || headFrames < 0 || tailFrames < 0) {
+            // The frame count is a hard bound on every allocation below: a corrupt header
+            // must be rejected before it can make the reader allocate gigabytes.
+            if (totalFrames != expectedTotalFrames || totalFrames <= 0 ||
+                headFrames < 0 || headFrames > totalFrames || tailFrames < 0 || tailFrames > totalFrames) {
                 throw new InvalidDataException("Invalid sidecar frame metadata.");
             }
             int speakerLength = reader.ReadInt32();
-            if (speakerLength < -1) {
+            if (speakerLength < -1 || speakerLength > totalFrames * 4096) {
                 throw new InvalidDataException("Invalid sidecar speaker layout.");
             }
             int takeCount = reader.ReadUInt16();
+            if (takeCount > MaxTakesPerPhrase) {
+                throw new InvalidDataException("Invalid sidecar take count.");
+            }
             var manifest = new Manifest();
             for (int i = 0; i < takeCount; i++) {
                 var entry = new ManifestEntry {
@@ -270,10 +271,6 @@ namespace OpenUtau.Core.DiffSinger {
                 result.tension = ReadChannel(reader, channelBits, 3, totalFrames);
                 entry.State = new VariancePatchState(pitch, speakerEmbed, result, quantizedSpeakerEmbed: speakerLength >= 0);
                 manifest.Entries.Add(entry);
-            }
-            if (manifest.Entries.Count == 0) {
-                // A structure with no takes is only useful if the file also carries the
-                // metadata a later save/load needs; keep it valid but empty.
             }
             return manifest;
         }

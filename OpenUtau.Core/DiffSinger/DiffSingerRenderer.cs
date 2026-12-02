@@ -828,16 +828,18 @@ namespace OpenUtau.Core.DiffSinger {
             using var dmlScope = Onnx.EnterDmlScope();
             // Use the reference inside SessionLock so a concurrent FreeMemory cannot dispose it first.
             var variancePredictor = singer.getVariancePredictor()!;
+            VarianceRetakeSnapshot? snapshot = null;
+            VarianceResult result;
             lock (singer.SessionLock) {
-                VarianceRetakeSnapshot? snapshot = null;
-                var result = variancePredictor.Process(phrase, current => snapshot = current);
-                // Recomputing the real curves of a take whose wav is already on disk is
-                // also a chance to fill the disk layer: the audio it belongs to is there.
-                if (snapshot.HasValue && File.Exists(WavCachePath(singer, phrase))) {
-                    variancePredictor.Commit(snapshot.Value);
-                }
-                return BuildRenderedRealCurves(phrase, result);
+                result = variancePredictor.Process(phrase, current => snapshot = current);
             }
+            // Recomputing the real curves of a take whose wav is already on disk is also a
+            // chance to fill the disk layer: the audio it belongs to is there. The write
+            // happens outside the session lock so a slow disk cannot stall other renders.
+            if (snapshot.HasValue && File.Exists(WavCachePath(singer, phrase))) {
+                variancePredictor.Commit(snapshot.Value);
+            }
+            return BuildRenderedRealCurves(phrase, result);
         }
 
         internal static bool ShouldRefreshRealCurvesOnCurveEdit(string abbr) {

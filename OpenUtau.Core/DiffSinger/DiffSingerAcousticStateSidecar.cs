@@ -204,6 +204,11 @@ namespace OpenUtau.Core.DiffSinger {
                 throw new InvalidDataException("Sidecar frame layout does not match the render.");
             }
             int takeCount = reader.ReadUInt16();
+            // A corrupt count must be rejected before the mel allocations below; writers
+            // never keep more takes than this.
+            if (takeCount > MaxTakesPerPhrase) {
+                throw new InvalidDataException("Invalid sidecar take count.");
+            }
             var manifest = new Manifest();
             for (int i = 0; i < takeCount; i++) {
                 ulong takeHash = reader.ReadUInt64();

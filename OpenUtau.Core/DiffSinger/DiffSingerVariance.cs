@@ -338,7 +338,7 @@ namespace OpenUtau.Core.DiffSinger{
             }
             VariancePatchState? previous = null;
             bool[]? retakeMask = null;
-            if (variancePatchKey.HasValue && TryGetPreviousState(phrase, variancePatchKey.Value, out var cachedState) &&
+            if (variancePatchKey.HasValue && TryGetPreviousState(phrase, variancePatchKey.Value, totalFrames, out var cachedState) &&
                 DiffSingerVariancePatch.IsMetadataCompatible(cachedState.result, new VarianceResult {
                     frameMs = frameMs,
                     headFrames = headFrames,
@@ -444,7 +444,7 @@ namespace OpenUtau.Core.DiffSinger{
         /// the sidecar. The sidecar prefers the take the user actually heard, so a manifest
         /// holding several takes cannot silently patch against a take that was reverted.
         /// </summary>
-        bool TryGetPreviousState(RenderPhrase phrase, ulong key, out VariancePatchState state) {
+        bool TryGetPreviousState(RenderPhrase phrase, ulong key, int totalFrames, out VariancePatchState state) {
             if (variancePatchStates.TryGetValue(key, out state!)) {
                 return true;
             }
@@ -454,7 +454,7 @@ namespace OpenUtau.Core.DiffSinger{
                 return false;
             }
             if (DiffSingerVarianceStateSidecar.TryLoad(
-                    key, varianceHash,
+                    key, varianceHash, totalFrames,
                     singer.GetAudibleTake(phrase.position, phrase.preEffectHash),
                     out _, out var loaded)) {
                 variancePatchStates.Set(key, loaded);
