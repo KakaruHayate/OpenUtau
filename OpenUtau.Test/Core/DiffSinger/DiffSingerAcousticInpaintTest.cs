@@ -324,6 +324,28 @@ namespace OpenUtau.Core {
         }
 
         [Fact]
+        public void SpliceMelKeepsThePreviousTakeOutsideTheChangedFrames() {
+            var previous = new float[] { 1, 2, 3, 4, 5, 6, 7, 8 };
+            var current = new float[] { 10, 20, 30, 40, 50, 60, 70, 80 };
+            var changed = new[] { false, true, false, false };
+
+            var spliced = DiffSingerAcousticInpaint.SpliceMel(previous, current, changed, 4, 2);
+
+            Assert.Equal(new float[] { 1, 2, 30, 40, 5, 6, 7, 8 }, spliced);
+        }
+
+        [Fact]
+        public void SpliceMelTreatsMissingMaskEntriesAsKept() {
+            var previous = new float[] { 1, 2, 3, 4, 5, 6 };
+            var current = new float[] { 10, 20, 30, 40, 50, 60 };
+            var changed = new[] { true };
+
+            var spliced = DiffSingerAcousticInpaint.SpliceMel(previous, current, changed, 3, 2);
+
+            Assert.Equal(new float[] { 10, 20, 3, 4, 5, 6 }, spliced);
+        }
+
+        [Fact]
         public void ValidateModelInputs_AcceptsBothMaskElementTypes() {
             var names = new[] { "tokens", "ref_mel", "inpaint_mask" };
             Func<string, Type?> boolMask = name => name == "inpaint_mask" ? typeof(bool) : typeof(float);

@@ -272,6 +272,12 @@ namespace OpenUtau.Core.DiffSinger {
         /// them without a seam. One frame is 11.6 ms at 44.1 kHz / hop 512.
         /// </summary>
         public const int MarginFrames = 1;
+        /// <summary>
+        /// Frames added around a spliced retake for voicebanks without the inpainting graph.
+        /// The vocoder is non-causal, so a slightly wider replacement span than the
+        /// inpainting margin keeps the mel seam away from the frames that stay untouched.
+        /// </summary>
+        public const int SpliceMarginFrames = 2;
         /// <summary>Bumped when the state key layout changes.</summary>
         const int KeyVersion = 1;
 
@@ -478,6 +484,31 @@ namespace OpenUtau.Core.DiffSinger {
                 }
             }
             return count;
+        }
+
+        /// <summary>
+        /// Copies the previous mel for every frame outside <paramref name="changed"/> and
+        /// keeps the freshly sampled mel inside it. Voicebanks without the inpainting graph
+        /// cannot pass <c>ref_mel</c> back into the model, so the take is stitched in the
+        /// mel domain instead: the frames the edit did not touch stay bit-identical, and
+        /// only the changed span (plus its margin) is re-sampled.
+        /// </summary>
+        public static float[] SpliceMel(
+                IReadOnlyList<float> previousMel, IReadOnlyList<float> currentMel,
+                IReadOnlyList<bool> changed, int totalFrames, int bins) {
+            int length = totalFrames * bins;
+            var spliced = new float[length];
+            for (int frame = 0; frame < totalFrames; frame++) {
+                bool keepPrevious = frame >= changed.Count || !changed[frame];
+                int offset = frame * bins;
+                for (int bin = 0; bin < bins; bin++) {
+                    int index = offset + bin;
+                    spliced[index] = keepPrevious && index < previousMel.Count
+                        ? previousMel[index]
+                        : index < currentMel.Count ? currentMel[index] : 0f;
+                }
+            }
+            return spliced;
         }
 
         /// <summary>

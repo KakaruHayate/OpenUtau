@@ -43,6 +43,14 @@ namespace OpenUtau.Core.DiffSinger {
         /// <summary>State publications waiting for the render engine to register the take.</summary>
         readonly Dictionary<RenderPhrase, Action> pendingTakeCommits = new();
         readonly object pendingTakeCommitsLock = new object();
+        static long acousticRunCount;
+
+        /// <summary>
+        /// Diagnostic counter of acoustic-model inference runs, used by tests to pin the
+        /// mel-splice fast path ("unchanged conditions must not sample the acoustic model").
+        /// </summary>
+        internal static long AcousticRunCount => Interlocked.Read(ref acousticRunCount);
+        internal static void ResetAcousticRunCount() => Interlocked.Exchange(ref acousticRunCount, 0);
 
         public USingerType SingerType => USingerType.DiffSinger;
 
@@ -333,6 +341,13 @@ namespace OpenUtau.Core.DiffSinger {
             bool acousticInpaint = acousticInpaintSupported
                 && Preferences.Default.DiffSingerLocalRetakeLevel >= (int)DiffSingerLocalRetake.VarianceAndAcoustic
                 && !hasXsy;
+            // Voicebanks without the inpainting graph get the same "only the edited span
+            // changes" behaviour by splicing the new mel into the previous take in the mel
+            // domain. It is opt-in through the acoustic level and the retake-state cache.
+            bool melSplice = !acousticInpaintSupported && !hasXsy
+                && Preferences.Default.DiffSingerRetakeStateCache
+                && Preferences.Default.DiffSingerLocalRetakeLevel >= (int)DiffSingerLocalRetake.VarianceAndAcoustic;
+            bool persistsAcousticState = acousticInpaint || melSplice;
             var frameMs = vocoder.frameMs();
             var frameSec = frameMs / 1000;
             int headFrames = DiffSingerUtils.headFrames;
@@ -364,7 +379,7 @@ namespace OpenUtau.Core.DiffSinger {
             // against a take from before the feature was switched off.
             ulong? inpaintKey = null;
             AcousticInpaintState? previousState = null;
-            if (acousticInpaintSupported && !hasXsy) {
+            if ((acousticInpaintSupported || melSplice) && !hasXsy) {
                 inpaintKey = DiffSingerAcousticInpaint.BuildKey(
                     singer.acousticHash, phrase.position, phrase.preEffectHash,
                     tokens, durations, languages, totalFrames, bins, frameMs, depth, steps);
@@ -377,7 +392,7 @@ namespace OpenUtau.Core.DiffSinger {
                     previousState = null;
                 }
             }
-            bool keepReference = acousticInpaint || previousState != null;
+            bool keepReference = acousticInpaint || melSplice || previousState != null;
             float[] f0 = DiffSingerUtils.SampleCurve(phrase, phrase.pitches, 0, frameMs, totalFrames, headFrames, tailFrames, 
                 x => MusicMath.ToneToFreq(x * 0.01))
                 .Select(f => (float)f).ToArray();
@@ -621,7 +636,7 @@ namespace OpenUtau.Core.DiffSinger {
                     }
                 }
             }
-            if (acousticInpaint && previousState == null && inpaintKey.HasValue) {
+            if (persistsAcousticState && previousState == null && inpaintKey.HasValue) {
                 // The in-memory working set does not span a restart; the disk layer keeps
                 // the take the user heard for exactly this structural phrase.
                 previousState = LoadAcousticPreviousState(
@@ -630,22 +645,29 @@ namespace OpenUtau.Core.DiffSinger {
             bool[] inpaintMask = Array.Empty<bool>();
             bool inpaintPartial = false;
             bool inpaintUnchanged = false;
-            if (acousticInpaint) {
+            if (persistsAcousticState) {
                 if (previousState != null &&
                     previousState.IsCompatible(totalFrames, bins, frameMs, acousticConditions, singer.acousticHash)) {
                     inpaintMask = DiffSingerAcousticInpaint.Expand(
                         DiffSingerAcousticInpaint.BuildChangedMask(
                             previousState.Conditions, acousticConditions, totalFrames),
-                        DiffSingerAcousticInpaint.MarginFrames);
+                        melSplice
+                            ? DiffSingerAcousticInpaint.SpliceMarginFrames
+                            : DiffSingerAcousticInpaint.MarginFrames);
                     inpaintPartial = DiffSingerAcousticInpaint.AnyChanged(inpaintMask)
                         && !DiffSingerAcousticInpaint.AllChanged(inpaintMask);
                     inpaintUnchanged = !DiffSingerAcousticInpaint.AnyChanged(inpaintMask);
                 } else {
                     previousState = null;
                 }
-                Log.Debug("DiffSinger inpaint: {Count}/{Total} frames regenerated, margin {Margin}",
+                Log.Debug(melSplice
+                        ? "DiffSinger mel splice: {Count}/{Total} frames resampled, margin {Margin}"
+                        : "DiffSinger inpaint: {Count}/{Total} frames regenerated, margin {Margin}",
                     inpaintPartial ? DiffSingerAcousticInpaint.CountChanged(inpaintMask) : totalFrames,
-                    totalFrames, DiffSingerAcousticInpaint.MarginFrames);
+                    totalFrames,
+                    melSplice
+                        ? DiffSingerAcousticInpaint.SpliceMarginFrames
+                        : DiffSingerAcousticInpaint.MarginFrames);
             }
             if (acousticInpaintSupported) {
                 // The exported graph requires these inputs on every run, whether or not
@@ -659,7 +681,10 @@ namespace OpenUtau.Core.DiffSinger {
             Onnx.VerifyInputNames(acousticModel, acousticInputs);
             // A partial result is a one-off; persisting it would grow the tensor cache
             // without ever being hit again.
-            var acousticCache = Preferences.Default.DiffSingerTensorCache && !inpaintPartial
+            // A partial inpaint result is a one-off: its inputs include ref_mel/inpaint_mask.
+            // A spliced result has the plain inputs, so it can still use the tensor cache.
+            bool oneOffAcousticInputs = acousticInpaint && inpaintPartial;
+            var acousticCache = Preferences.Default.DiffSingerTensorCache && !oneOffAcousticInputs
                 ? new DiffSingerCache(singer.acousticHash, acousticInputs)
                 : null;
             float[] rawMel;
@@ -672,6 +697,7 @@ namespace OpenUtau.Core.DiffSinger {
                         if(cancellation.IsCancellationRequested) {
                             return null;
                         }
+                        Interlocked.Increment(ref acousticRunCount);
                         acousticOutputs = acousticModel.Run(acousticInputs).Cast<NamedOnnxValue>().ToList();
                     }
                     acousticCache?.Save(acousticOutputs);
@@ -686,13 +712,20 @@ namespace OpenUtau.Core.DiffSinger {
                         $"but the actual shape is {DiffSingerUtils.ShapeString(melTensor)}");
                 }
                 rawMel = melTensor.ToArray();
-                if (inpaintPartial && previousState != null &&
+                if (acousticInpaint && inpaintPartial && previousState != null &&
                     !DiffSingerAcousticInpaint.VerifyRetainedFrames(
                         rawMel, previousState.Mel, inpaintMask, totalFrames, bins, out float maxDifference)) {
                     Log.Warning(
                         "DiffSinger inpainting did not keep the frames outside the mask " +
                         "(max difference {Difference}); \"{Acoustic}\" may not honour ref_mel/inpaint_mask.",
                         maxDifference, singer.dsConfig.acoustic);
+                }
+                if (melSplice && inpaintPartial && previousState != null) {
+                    // No inpainting graph to pin the kept frames, so stitch them in the
+                    // mel domain: the edited span is re-sampled, everything else stays the
+                    // previous take's mel bit for bit.
+                    rawMel = DiffSingerAcousticInpaint.SpliceMel(
+                        previousState.Mel, rawMel, inpaintMask, totalFrames, bins);
                 }
             }
             //mel transforms for different mel base; ref_mel above stays in the model's
@@ -755,13 +788,13 @@ namespace OpenUtau.Core.DiffSinger {
                     var takeHash = phrase.hash;
                     publishInpaintState = () => {
                         unchanged.PhraseHash = takeHash;
-                        if (Preferences.Default.DiffSingerRetakeStateCache) {
+                        if (persistsAcousticState && Preferences.Default.DiffSingerRetakeStateCache) {
                             DiffSingerAcousticStateSidecar.Save(
                                 inpaintKeyForPublish.Value, singer.acousticHash,
                                 phrase.position, phrase.preEffectHash, takeHash, unchanged);
                         }
                     };
-                } else if (acousticInpaint || previousState != null) {
+                } else if (persistsAcousticState || previousState != null) {
                     // Store the take this render produced. With local retaking off this
                     // only refreshes a reference that already exists, so enabling the
                     // feature later compares against the take the user heard.
@@ -771,7 +804,7 @@ namespace OpenUtau.Core.DiffSinger {
                         rawMel, acousticConditions, phrase.preEffectHash, phrase.hash);
                     publishInpaintState = () => {
                         singer.AcousticInpaintStates.Set(state);
-                        if (acousticInpaint && Preferences.Default.DiffSingerRetakeStateCache) {
+                        if (persistsAcousticState && Preferences.Default.DiffSingerRetakeStateCache) {
                             DiffSingerAcousticStateSidecar.Save(
                                 inpaintKeyForPublish.Value, singer.acousticHash,
                                 phrase.position, phrase.preEffectHash, state.PhraseHash, state);

@@ -387,6 +387,127 @@ namespace OpenUtau.Core {
                 $"Kept mel frames do not match the heard take (max difference {maxDifference}).");
         }
 
+        /// <summary>
+        /// A voicebank without the inpainting graph cannot take <c>ref_mel</c>, so the
+        /// renderer stitches the new mel into the previous take in the mel domain. A
+        /// condition-neutral edit must reuse the mel without sampling the acoustic model.
+        /// </summary>
+        [Fact]
+        public void MelSpliceReusesTheMelWithoutSamplingForANeutralEdit() {
+            using var fixture = new Fixture(requireInpaint: false);
+            var (project, track, part) = BuildPart(fixture.Singer, fixture.Renderer);
+            var dynamics = AddCurve(project, part, UstxFormat.DYN, "dynamics (curve)", -240, 120, 0);
+
+            var phrase1 = BuildPhrase(project, track, part, 1);
+            fixture.PrepareFirstTake(phrase1);
+            DiffSingerRenderer.ResetAcousticRunCount();
+            fixture.Render(phrase1);
+            var state1 = fixture.TakeState();
+            Assert.Equal(1, DiffSingerRenderer.AcousticRunCount);
+            float[] mel1 = state1.Mel.ToArray();
+
+            // Dynamics only scales the waveform after the models: the acoustic conditions
+            // are identical, so the previous mel can be reused as-is.
+            dynamics.ys[dynamics.ys.Count / 2] += 100;
+            var phrase2 = BuildPhrase(project, track, part, 2);
+            fixture.PrepareTake(phrase2);
+            fixture.Render(phrase2);
+
+            Assert.Equal(1, DiffSingerRenderer.AcousticRunCount);
+            var state2 = fixture.TakeState();
+            Assert.Equal((ulong)phrase2.hash, state2.PhraseHash);
+            Assert.Equal(mel1, state2.Mel);
+        }
+
+        /// <summary>
+        /// The actual goal of the splice path: a partial pitch edit must leave the mel (and
+        /// therefore the audio away from the seam) of a non-inpainting voicebank untouched,
+        /// where the plain full re-render changes the whole phrase's mel.
+        /// </summary>
+        [Fact]
+        public void MelSpliceKeepsTheUneditedFramesOfANonInpaintingBank() {
+            using var fixture = new Fixture(requireInpaint: false);
+            var (project, track, part) = BuildPart(fixture.Singer, fixture.Renderer);
+            var pitch = AddCurve(project, part, UstxFormat.PITD, "pitch bend", -1200, 1200, 0);
+
+            var phrase1 = BuildPhrase(project, track, part, 1);
+            fixture.PrepareFirstTake(phrase1);
+            var samples1 = fixture.Render(phrase1);
+            var state1 = fixture.TakeState();
+            float[] mel1 = state1.Mel.ToArray();
+
+            pitch.ys[pitch.ys.Count / 2] += 200;
+            var phrase2 = BuildPhrase(project, track, part, 2);
+
+            // Splice path: previous take available, so only the changed span is new mel.
+            fixture.PrepareTake(phrase2);
+            var samplesSplice = fixture.Render(phrase2);
+            var stateSplice = fixture.TakeState();
+
+            // Baseline: the same take rendered with no previous state (what the old
+            // whole-phrase pass produces).
+            fixture.DsSinger.ForgetCachedReference(phrase2.position, phrase2.preEffectHash);
+            fixture.PrepareTake(phrase2);
+            fixture.Render(phrase2);
+            var stateFull = fixture.TakeState();
+
+            bool[] changed = DiffSingerAcousticInpaint.Expand(
+                DiffSingerAcousticInpaint.BuildChangedMask(
+                    state1.Conditions, stateSplice.Conditions, state1.TotalFrames),
+                DiffSingerAcousticInpaint.SpliceMarginFrames);
+            Assert.Contains(true, changed);
+            Assert.Contains(false, changed);
+
+            int spliceOutsideMelDiff = CountMelDifferencesOutside(mel1, stateSplice.Mel, changed, state1.Bins);
+            int fullOutsideMelDiff = CountMelDifferencesOutside(mel1, stateFull.Mel, changed, state1.Bins);
+            int firstChangedFrame = Array.IndexOf(changed, true);
+            int lastChangedFrame = Array.LastIndexOf(changed, true);
+            // A pitch edit changes the vocoder's phase from the edit onward even when the
+            // mel is identical, so only the audio before the edit can stay sample-exact
+            // (the same rule the inpainting pitch test follows).
+            int beforeGuardEnd = (int)Math.Max(
+                0, firstChangedFrame * fixture.SamplesPerFrame - VocoderGuardSamples);
+            int beforeDiff = 0;
+            for (int i = 0; i < beforeGuardEnd && i < samples1.Length && i < samplesSplice.Length; i++) {
+                if (samples1[i] != samplesSplice[i]) {
+                    beforeDiff++;
+                }
+            }
+            int insideDiff = 0;
+            for (int i = beforeGuardEnd; i < samples1.Length && i < samplesSplice.Length; i++) {
+                if (samples1[i] != samplesSplice[i]) {
+                    insideDiff++;
+                }
+            }
+            Console.WriteLine($"MelSplice evaluation: frames={state1.TotalFrames} " +
+                $"changed={DiffSingerAcousticInpaint.CountChanged(changed)} " +
+                $"changedFrames=[{firstChangedFrame}..{lastChangedFrame}] " +
+                $"spliceOutsideDiff={spliceOutsideMelDiff} fullOutsideDiff={fullOutsideMelDiff} " +
+                $"beforeEditSamplesDiff={beforeDiff} afterEditSamplesDiff={insideDiff}");
+            Assert.Equal(0, spliceOutsideMelDiff);
+            Assert.True(fullOutsideMelDiff > 0,
+                "The plain full re-render should change mel outside the edit; otherwise the comparison is meaningless.");
+            Assert.Equal(0, beforeDiff);
+            Assert.True(insideDiff > 0, "The edited region should sound different.");
+        }
+
+        static int CountMelDifferencesOutside(
+                float[] before, float[] after, bool[] changed, int bins) {
+            int differences = 0;
+            for (int frame = 0; frame < changed.Length; frame++) {
+                if (changed[frame]) {
+                    continue;
+                }
+                for (int bin = 0; bin < bins; bin++) {
+                    int index = frame * bins + bin;
+                    if (before[index] != after[index]) {
+                        differences++;
+                    }
+                }
+            }
+            return differences;
+        }
+
         static bool[] CompareMask(AcousticInpaintState previous, AcousticInpaintState current) {
             // The mask the renderer used, rebuilt from the two condition snapshots.
             bool[] mask = DiffSingerAcousticInpaint.Expand(
@@ -506,12 +627,15 @@ namespace OpenUtau.Core {
         }
 
         /// <summary>
-        /// Finds, loads and restores an inpainting voicebank from the environment.
-        /// The fixture uses a phoneme from that voicebank's acoustic inventory. Tests that
-        /// edit the velocity curve require <c>useSpeedEmbed</c>; the real-curve tests require
-        /// the variance channel they check and skip otherwise.
+        /// Finds, loads and restores a DiffSinger voicebank from the environment: an
+        /// inpainting bank (OPENUTAU_TEST_INPAINT_SINGERS) by default, or an ordinary bank
+        /// (OPENUTAU_TEST_SINGERS) for the mel-splice tests. The fixture uses a phoneme from
+        /// that voicebank's acoustic inventory. Tests that edit the velocity curve require
+        /// <c>useSpeedEmbed</c>; the real-curve tests require the variance channel they check
+        /// and skip otherwise.
         /// </summary>
         sealed class Fixture : IDisposable {
+            readonly bool requireInpaint;
             readonly string? previousSingerPath;
             readonly int? previousLevel;
             readonly bool previousCache;
@@ -528,10 +652,15 @@ namespace OpenUtau.Core {
             /// <summary>Output samples per mel frame: the renderer resamples every vocoder to 44.1 kHz.</summary>
             public double SamplesPerFrame { get; }
 
-            public Fixture() {
-                string? root = Environment.GetEnvironmentVariable("OPENUTAU_TEST_INPAINT_SINGERS");
+            public Fixture(bool requireInpaint = true) {
+                this.requireInpaint = requireInpaint;
+                string envName = requireInpaint
+                    ? "OPENUTAU_TEST_INPAINT_SINGERS"
+                    : "OPENUTAU_TEST_SINGERS";
+                string? root = Environment.GetEnvironmentVariable(envName);
                 if (string.IsNullOrEmpty(root) || !Directory.Exists(root)) {
-                    Assert.Skip("Set OPENUTAU_TEST_INPAINT_SINGERS to a folder with an inpainting DiffSinger voicebank.");
+                    Assert.Skip($"Set {envName} to a folder with a DiffSinger voicebank " +
+                        (requireInpaint ? "that supports inpainting." : "without inpainting."));
                 }
                 previousSingerPath = Preferences.Default.AdditionalSingerPath;
                 previousLevel = Preferences.Default.DiffSingerLocalRetakeLevel;
@@ -558,19 +687,22 @@ namespace OpenUtau.Core {
                         Assert.Fail($"No DiffSinger voicebank found under {root}.");
                         throw new InvalidOperationException();
                     }
-                    // The folder may hold ordinary DiffSinger banks too; pick the first
-                    // one that declares the inpainting contract instead of the first one.
+                    // The folder may hold ordinary DiffSinger banks too; pick the first one
+                    // that matches the requested contract instead of the first one.
                     DiffSingerSinger? selected = null;
                     foreach (var candidate in candidates) {
                         candidate.EnsureLoaded();
-                        if (candidate is DiffSingerSinger ds && ds.Loaded && ds.dsConfig.use_inpaint) {
+                        if (candidate is DiffSingerSinger ds && ds.Loaded
+                            && ds.dsConfig.use_inpaint == requireInpaint
+                            && (requireInpaint || ds.HasVariancePredictor)) {
                             selected = ds;
                             break;
                         }
                     }
                     if (selected == null) {
-                        Assert.Fail(
-                            $"No DiffSinger voicebank under {root} declares use_inpaint: true.");
+                        Assert.Fail(requireInpaint
+                            ? $"No DiffSinger voicebank under {root} declares use_inpaint: true."
+                            : $"No ordinary DiffSinger voicebank (variance predictor, no inpainting) found under {root}.");
                         throw new InvalidOperationException();
                     }
                     dsSinger = selected;

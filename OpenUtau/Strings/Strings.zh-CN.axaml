@@ -708,7 +708,7 @@ OpenUtau 是一个开源项目, 旨在为 UTAU 用户社区提供现代的用户
   <system:String x:Key="pianoroll.toggle.localretake.variance">DiffSinger 局部更新：仅 variance（编辑音高时只重算改动帧的方差）。</system:String>
   <system:String x:Key="pianoroll.toggle.localretake.acoustic">DiffSinger 局部更新：variance + acoustic（只重绘条件变化的帧）。</system:String>
   <system:String x:Key="pianoroll.toggle.localretake.hint">单击或按 {0} 切换挡位</system:String>
-  <system:String x:Key="pianoroll.toggle.localretake.unsupported">DiffSinger 局部更新：variance + acoustic（当前声库不支持 inpainting，实际等同仅 variance）。</system:String>
+  <system:String x:Key="pianoroll.toggle.localretake.unsupported">DiffSinger 局部更新：variance + acoustic（当前声库不支持 inpainting；acoustic 挡位会拼接上次的 mel，保留未编辑帧）。</system:String>
   <system:String x:Key="pianoroll.toggle.noteparams">显示参数面板 (\)</system:String>
   <system:String x:Key="pianoroll.toggle.overwritepitch">音高覆写模式</system:String>
   <system:String x:Key="pianoroll.toggle.phoneme">显示音素 (O)</system:String>
