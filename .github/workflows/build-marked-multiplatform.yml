@@ -1,4 +1,4 @@
-﻿# Multi-platform marked builds.
+# Multi-platform marked builds.
 #
 # Same version scheme as build-marked.yml: the first three components follow
 # upstream's patch base, and the 4th component is revision_base + run_number
@@ -216,7 +216,9 @@ jobs:
           # linuxdeploy names the output by linux arch (OpenUtau-x86_64.AppImage);
           # rename to the matrix name so artifact, file, and release all match.
           mv OpenUtau-${{ matrix.arch.linuxarch }}.AppImage OpenUtau-${{ matrix.arch.name }}.AppImage
-        if: ${{ matrix.arch.os == 'linux' }}
+        # linuxdeploy is an x86_64 AppImage and cannot build an arm64 AppImage on the
+        # x64 runner. arm64 Linux still ships the tar.gz; only x64 gets an AppImage.
+        if: ${{ matrix.arch.os == 'linux' && matrix.arch.arch == 'x64' }}
 
       - uses: actions/upload-artifact@v4
         with:
@@ -240,7 +242,7 @@ jobs:
         with:
           name: OpenUtau-${{ matrix.arch.name }}.AppImage
           path: OpenUtau-${{ matrix.arch.name }}.AppImage
-        if: ${{ matrix.arch.os == 'linux' }}
+        if: ${{ matrix.arch.os == 'linux' && matrix.arch.arch == 'x64' }}
 
       - uses: actions/upload-artifact@v4
         with:
