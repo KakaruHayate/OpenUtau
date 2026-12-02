@@ -60,6 +60,10 @@ namespace OpenUtau.UiTest {
             HeadlessUi.SaveScreenshot(window, nameof(LocalRetakeToolbarTest) + "-" + name);
         }
 
+        /// <summary>The platform command modifier, matching PianoRoll's cmdKey.</summary>
+        static RawInputModifiers CmdModifier =>
+            OperatingSystem.IsMacOS() ? RawInputModifiers.Meta : RawInputModifiers.Control;
+
         /// <summary>The tooltip is the translated text plus the platform-specific shortcut hint.</summary>
         static string ExpectedTooltip(Window window, string key) {
             string shortcut = OperatingSystem.IsMacOS() ? "Cmd+L" : "Ctrl+L";
@@ -108,11 +112,11 @@ namespace OpenUtau.UiTest {
                     Assert.Equal((int)DiffSingerLocalRetake.Off, notesVm.LocalRetakeLevel);
 
                     pianoRoll.Focus();
-                    window.KeyPress(Key.L, RawInputModifiers.Control, PhysicalKey.L, "l");
+                    window.KeyPress(Key.L, CmdModifier, PhysicalKey.L, "l");
                     HeadlessUi.Flush();
                     Assert.Equal((int)DiffSingerLocalRetake.Variance, notesVm.LocalRetakeLevel);
 
-                    window.KeyPress(Key.L, RawInputModifiers.Control | RawInputModifiers.Shift,
+                    window.KeyPress(Key.L, CmdModifier | RawInputModifiers.Shift,
                         PhysicalKey.L, "l");
                     HeadlessUi.Flush();
                     Assert.Equal((int)DiffSingerLocalRetake.VarianceAndAcoustic, notesVm.LocalRetakeLevel);
